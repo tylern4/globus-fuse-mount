@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -35,7 +38,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libfuse3-dev pkg-config
 
-      # macFUSE is needed only to mount at runtime, not to build or test.
+      # macFUSE is only needed to mount at runtime, not to build or test.
       - name: Note about macFUSE (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -45,10 +48,13 @@ jobs:
           echo "Extensions > File System Extensions (FSKit, no kernel extension)."
 
       - name: Check formatting
-        run: cargo fmt --check
+        run: cargo fmt --all -- --check
 
       - name: Clippy
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --all-targets --all-features -- -D warnings
 
       - name: Test
-        run: cargo test
+        run: cargo test --all-targets
+
+      - name: Build release binary
+        run: cargo build --release --locked
