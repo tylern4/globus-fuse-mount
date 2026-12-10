@@ -396,8 +396,7 @@ dependencies = [
 [[package]]
 name = "fuser"
 version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94a147f6d231dc1eddfe6e2ad35d6c3676a5bd6776d3975c8703ea4679f90cc3"
+source = "git+https://github.com/cberner/fuser?rev=a4784e2caeb43e434e786564902b722e3f9bda78#a4784e2caeb43e434e786564902b722e3f9bda78"
 dependencies = [
  "bitflags",
  "libc",
@@ -982,9 +981,9 @@ dependencies = [
 
 [[package]]
 name = "nix"
-version = "0.31.4"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
 dependencies = [
  "bitflags",
  "cfg-if",

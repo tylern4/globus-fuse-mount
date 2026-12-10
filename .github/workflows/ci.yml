@@ -40,8 +40,9 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           echo "macFUSE is not required to build or test this crate."
-          echo "For local mounting: brew install --cask macfuse, approve the"
-          echo "kernel extension in System Settings > Privacy & Security, then reboot."
+          echo "For local mounting: brew install --cask macfuse, then enable the"
+          echo "macFUSE extension in System Settings > General > Login Items &"
+          echo "Extensions > File System Extensions (FSKit, no kernel extension)."
 
       - name: Check formatting
         run: cargo fmt --check

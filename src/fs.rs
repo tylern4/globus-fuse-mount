@@ -178,7 +178,7 @@ impl Filesystem for GlobusFs {
         Ok(())
     }
 
-    fn destroy(&mut self) {
+    fn destroy(&self) {
         // Best effort: flush anything still dirty if the mount goes away
         // without the kernel closing every file first.
         for path in self.cache.dirty_paths() {
