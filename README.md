@@ -12,7 +12,7 @@ Read these before relying on the mount for real work:
 - **No concurrent writers.** This is a whole-file consistency model, not a multi-writer filesystem. Two clients editing the same file will overwrite each other; the last upload wins.
 - **No directory listing over HTTPS.** The HTTPS data interface only serves file bytes. Directory listings always come from the Transfer API `/ls` endpoint.
 - **Asynchronous deletes.** `POST /delete` starts a Globus task; removal completes asynchronously, so a deleted object may briefly still appear remotely.
-- **Not a general POSIX filesystem.** Symlinks are reported as metadata; there is no locking and no support for special files.
+- **Not a general POSIX filesystem.** Symlinks are reported as metadata; there is no locking and no support for special files. `chmod`/`chown` are accepted but not persisted on the remote; timestamps set by tools like `rsync -a` are kept on the local cached copy.
 
 ## Prerequisites
 

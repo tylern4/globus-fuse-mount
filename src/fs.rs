@@ -205,11 +205,16 @@ impl Filesystem for GlobusFs {
         match self.remote.stat(&path) {
             Ok(metadata) => {
                 let mut attr = self.attr_from_metadata(ino, &metadata);
-                // Unsaved bytes change the visible length of the file.
-                if self.cache.is_dirty(&path) {
-                    if let Ok(local) = std::fs::metadata(self.cache.local_path(&path)) {
-                        attr.size = local.len();
-                        attr.blocks = attr.size.div_ceil(512);
+                // The cached copy is authoritative for size and for timestamps
+                // set locally (e.g. by rsync after an upload).
+                if let Ok(local) = std::fs::metadata(self.cache.local_path(&path)) {
+                    attr.size = local.len();
+                    attr.blocks = attr.size.div_ceil(512);
+                    if let Ok(accessed) = local.accessed() {
+                        attr.atime = accessed;
+                    }
+                    if let Ok(modified) = local.modified() {
+                        attr.mtime = modified;
                     }
                 }
                 reply.attr(&self.ttl(), &attr);
@@ -691,10 +696,25 @@ impl Filesystem for GlobusFs {
         _owner: Option<Owner>,
         reply: ReplyEmpty,
     ) {
-        if !flags.is_empty() {
-            reply.error(Errno::EINVAL);
+        // rsync uses renamex_np with RENAME_EXCL on macOS. Atomic swap has no
+        // equivalent in the Globus API, so report it as unsupported.
+        #[cfg(target_os = "macos")]
+        if flags.contains(RenameFlags::RENAME_SWAP) {
+            reply.error(Errno::ENOTSUP);
             return;
         }
+        #[cfg(target_os = "linux")]
+        if flags.contains(RenameFlags::RENAME_EXCHANGE) {
+            reply.error(Errno::ENOTSUP);
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        let exclusive = flags.contains(RenameFlags::RENAME_EXCL);
+        #[cfg(target_os = "linux")]
+        let exclusive = flags.contains(RenameFlags::RENAME_NOREPLACE);
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let exclusive = false;
+
         let from = match self.child_path(parent, name) {
             Ok(path) => path,
             Err(errno) => {
@@ -713,10 +733,29 @@ impl Filesystem for GlobusFs {
             reply.ok();
             return;
         }
-        if let Err(err) = self.remote.rename(&from, &to) {
-            reply.error(reply_errno(&err));
+        if exclusive && self.remote.stat(&to).is_ok() {
+            reply.error(Errno::EEXIST);
             return;
         }
+        let source_on_remote = match self.remote.stat(&from) {
+            Ok(_) => true,
+            Err(RemoteError::NotFound(_)) => false,
+            Err(err) => {
+                reply.error(reply_errno(&err));
+                return;
+            }
+        };
+        if source_on_remote {
+            if let Err(err) = self.remote.rename(&from, &to) {
+                reply.error(reply_errno(&err));
+                return;
+            }
+        } else if !self.cache.is_dirty(&from) {
+            reply.error(Errno::ENOENT);
+            return;
+        }
+        // A dirty file that is not on the remote yet is renamed only in the
+        // cache; it will be uploaded to the new path on flush/release.
         // Serialize against writes to either path while moving local state.
         // Locks are acquired in a fixed order to avoid deadlocks.
         let (first, second) = if from <= to {
@@ -765,20 +804,19 @@ impl Filesystem for GlobusFs {
         _kill_suid_gid: bool,
         reply: ReplyAttr,
     ) {
-        // macFUSE's FSKit backend follows CREATE with a SETATTR carrying the
-        // mounting user's uid/gid. We already report config.uid/config.gid, so
-        // accept those as no-ops. Timestamp/permission changes are not
-        // supported by the Globus API.
-        if mode.is_some()
-            || atime.is_some()
-            || mtime.is_some()
-            || ctime.is_some()
+        // Globus has no chmod/chown operation and FSKit sends uid/gid after
+        // CREATE, so accept those as no-ops. The extra BSD timestamps and
+        // non-zero file flags are not supported either.
+        if ctime.is_some()
             || chgtime.is_some()
             || bkuptime.is_some()
             || flags.is_some_and(|f| !f.is_empty())
         {
             reply.error(Errno::ENOSYS);
             return;
+        }
+        if let Some(mode) = mode {
+            tracing::debug!("chmod to {mode:o} ignored: Globus has no chmod operation");
         }
         let _ = (uid, gid, crtime);
         let path = match self.path_of(ino) {
@@ -788,55 +826,86 @@ impl Filesystem for GlobusFs {
                 return;
             }
         };
-        let Some(size) = size else {
-            // Nothing to change: answer with current attributes. A freshly
-            // created file is still only in the cache, so fall back to its
-            // local attributes rather than reporting ENOENT.
-            match self.remote.stat(&path) {
-                Ok(metadata) => {
-                    let mut attr = self.attr_from_metadata(ino, &metadata);
-                    if self.cache.is_dirty(&path) {
-                        if let Ok(local) = std::fs::metadata(self.cache.local_path(&path)) {
-                            attr.size = local.len();
-                            attr.blocks = attr.size.div_ceil(512);
-                        }
-                    }
-                    reply.attr(&self.ttl(), &attr);
-                }
-                Err(RemoteError::NotFound(_)) if self.cache.is_dirty(&path) => {
-                    reply.attr(
-                        &self.ttl(),
-                        &self.local_attr(ino, &path, FileType::RegularFile, 0o600),
-                    );
-                }
-                Err(err) => reply.error(reply_errno(&err)),
-            }
-            return;
-        };
         let lock = self.path_lock(&path);
         let _guard = lock.lock().unwrap();
         let local = self.cache.local_path(&path);
         if !local.is_file() {
+            // Truncate/timestamp changes need a local file to operate on.
             if let Err(err) = self.cache.ensure_cached(self.remote.as_ref(), &path) {
                 reply.error(reply_errno(&err));
                 return;
             }
         }
-        if let Err(err) = OpenOptions::new()
-            .write(true)
-            .open(&local)
-            .and_then(|f| f.set_len(size))
-        {
-            reply.error(Errno::from(err));
-            return;
+        if let Some(size) = size {
+            if let Err(err) = OpenOptions::new()
+                .write(true)
+                .open(&local)
+                .and_then(|f| f.set_len(size))
+            {
+                reply.error(Errno::from(err));
+                return;
+            }
+            self.cache.mark_dirty(&path);
         }
-        self.cache.mark_dirty(&path);
+        if atime.is_some() || mtime.is_some() {
+            let current = match std::fs::metadata(&local) {
+                Ok(meta) => meta,
+                Err(err) => {
+                    reply.error(Errno::from(err));
+                    return;
+                }
+            };
+            let resolve =
+                |value: Option<TimeOrNow>, fallback: std::io::Result<SystemTime>| match value {
+                    Some(TimeOrNow::Now) => Ok(SystemTime::now()),
+                    Some(TimeOrNow::SpecificTime(time)) => Ok(time),
+                    None => fallback,
+                };
+            let resolved = (|| -> std::io::Result<(SystemTime, SystemTime)> {
+                let accessed = resolve(atime, current.accessed())?;
+                let modified = resolve(mtime, current.modified())?;
+                Ok((accessed, modified))
+            })();
+            let (accessed, modified) = match resolved {
+                Ok(times) => times,
+                Err(err) => {
+                    reply.error(Errno::from(err));
+                    return;
+                }
+            };
+            let times = std::fs::FileTimes::new()
+                .set_accessed(accessed)
+                .set_modified(modified);
+            if let Err(err) = OpenOptions::new()
+                .write(true)
+                .open(&local)
+                .and_then(|f| f.set_times(times))
+            {
+                reply.error(Errno::from(err));
+                return;
+            }
+        }
         let mut attr = match self.remote.stat(&path) {
             Ok(metadata) => self.attr_from_metadata(ino, &metadata),
-            Err(_) => self.local_attr(ino, &path, FileType::RegularFile, 0o600),
+            Err(RemoteError::NotFound(_)) if self.cache.is_dirty(&path) => {
+                self.local_attr(ino, &path, FileType::RegularFile, 0o600)
+            }
+            Err(err) => {
+                reply.error(reply_errno(&err));
+                return;
+            }
         };
-        attr.size = size;
-        attr.blocks = size.div_ceil(512);
+        // The cached file is authoritative for size and locally set timestamps.
+        if let Ok(local_meta) = std::fs::metadata(&local) {
+            attr.size = local_meta.len();
+            attr.blocks = attr.size.div_ceil(512);
+            if let Ok(accessed) = local_meta.accessed() {
+                attr.atime = accessed;
+            }
+            if let Ok(modified) = local_meta.modified() {
+                attr.mtime = modified;
+            }
+        }
         reply.attr(&self.ttl(), &attr);
     }
 
