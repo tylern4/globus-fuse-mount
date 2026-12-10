@@ -1,0 +1,74 @@
+# Example configuration for globus-fuse-mount.
+#
+# Copy this file to ~/.config/globus-fuse-mount/config.toml (or pass it with
+# `--config <PATH>`), uncomment the fields you need, and fill in your values.
+# Every field can also be supplied through the environment variable shown in
+# its comment; environment variables override the file.
+#
+# Never commit real credentials.
+
+# --- Authentication (choose one flow) ----------------------------------------
+# Client credentials flow: uncomment both of these.
+# Environment: GLOBUS_CLIENT_ID, GLOBUS_CLIENT_SECRET
+# client_id = "00000000-0000-0000-0000-000000000000"
+# client_secret = "replace-me"
+
+# Refresh token flow: run `globus-fuse-mount login` for an interactive PKCE
+# login, then store the resulting refresh token here or in the environment.
+# Environment: GLOBUS_REFRESH_TOKEN
+# refresh_token = "replace-me"
+
+# --- Collection --------------------------------------------------------------
+# Transfer API collection UUID.
+# Environment: GLOBUS_COLLECTION_ID
+# collection_id = "00000000-0000-0000-0000-000000000000"
+
+# Base URL of the collection's HTTPS data interface. This is the `https_url`
+# reported by `globus gcs collection show <id> --jq https_url`; do not append
+# `/data` here (the client does that).
+# Environment: GLOBUS_COLLECTION_URL
+# collection_url = "https://collection.example.org"
+
+# Path inside the collection that becomes the root of the mount. Defaults to
+# the collection root when unset.
+# Environment: GLOBUS_REMOTE_ROOT
+# remote_root = "/"
+
+# --- Mount and cache ---------------------------------------------------------
+# Where to mount the filesystem. Can also be given as the positional
+# MOUNTPOINT argument to `mount`.
+# Environment: GLOBUS_MOUNT_POINT
+# mount_point = "/path/to/mountpoint"
+
+# Directory used to stage whole files. It holds plaintext file contents, so
+# keep it private.
+# Environment: GLOBUS_CACHE_DIR
+# cache_dir = "/path/to/cache"
+
+# --- Identity and permissions ------------------------------------------------
+# For mapped collections, request the `data_access` scope in addition to
+# `https` when fetching file bytes.
+# Environment: GLOBUS_DATA_ACCESS
+# require_data_access_scope = false
+
+# Allow users other than the mounter to access the mount (FUSE `allow_other`).
+# On Linux this also requires `user_allow_other` in /etc/fuse.conf.
+# Environment: GLOBUS_ALLOW_OTHER
+# allow_other = false
+
+# POSIX uid/gid reported for files. Omit to use the current process identity.
+# Environment: GLOBUS_UID, GLOBUS_GID
+# uid = 1000
+# gid = 1000
+
+# --- Tuning and endpoints ----------------------------------------------------
+# Kernel attribute-cache TTL (seconds) for stat results returned by the mount.
+# Environment: GLOBUS_METADATA_TTL_SECS
+# metadata_ttl_secs = 30
+
+# Override these only for a custom or non-standard Globus deployment.
+# Defaults: auth_url = "https://auth.globus.org/v2/oauth2/token"
+#           transfer_url = "https://transfer.api.globus.org/v0.10"
+# Environment: GLOBUS_AUTH_URL, GLOBUS_TRANSFER_URL
+# auth_url = "https://auth.globus.org/v2/oauth2/token"
+# transfer_url = "https://transfer.api.globus.org/v0.10"

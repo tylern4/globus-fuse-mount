@@ -1,0 +1,170 @@
+# globus-fuse-mount
+
+A cross-platform FUSE filesystem that mounts a [Globus](https://www.globus.org/) collection as a local directory.
+
+Metadata comes from the Globus Transfer API (`GET /operation/endpoint/{id}/stat` and `/ls`, plus `POST .../mkdir`, `POST .../rename`, and `POST /delete`). File bytes are staged in a local cache through the collection's HTTPS data interface (`GET`/`PUT {collection_url}/data/{path}`).
+
+## Limitations
+
+Read these before relying on the mount for real work:
+
+- **Whole-file cache.** A file is downloaded in full on first read and staged locally. Modified files are uploaded on flush/release, not on every write.
+- **No concurrent writers.** This is a whole-file consistency model, not a multi-writer filesystem. Two clients editing the same file will overwrite each other; the last upload wins.
+- **No directory listing over HTTPS.** The HTTPS data interface only serves file bytes. Directory listings always come from the Transfer API `/ls` endpoint.
+- **Asynchronous deletes.** `POST /delete` starts a Globus task; removal completes asynchronously, so a deleted object may briefly still appear remotely.
+- **Not a general POSIX filesystem.** Symlinks are reported as metadata; there is no locking and no support for special files.
+
+## Prerequisites
+
+### Linux
+
+- libfuse3 and pkg-config: `sudo apt install libfuse3-dev pkg-config`
+- A working FUSE setup: the `fuse` kernel module must be available and your user must be allowed to mount (typically membership in the `fuse` group, or root).
+- For `allow_other`, add `user_allow_other` to `/etc/fuse.conf`.
+
+### macOS
+
+- The **latest** macFUSE release (with its FSKit backend): `brew install --cask macfuse && brew upgrade --cask macfuse`. Older macFUSE releases that use the kernel extension are not supported by `fuser` 0.19 and will fail with `mount_macfuse: the file system is not available`.
+- Enable **File System Extensions** for macFUSE in **System Settings > General > Login Items & Extensions > File System Extensions**.
+- macOS 27 or newer.
+- Mount as the logged-in user; **do not use `sudo`**.
+
+## Globus setup
+
+1. **Register a client** with Globus Auth (for example through the Globus Developer Portal) and note its client ID and secret.
+2. **Grant the client access to the collection.** The identity/client must have permission on the collection. For a mapped collection, make sure it may request the `data_access` scope needed to read and write file bytes.
+3. **Find the collection id and HTTPS endpoint.** With the Globus CLI:
+
+   ```sh
+   globus gcs collection show <collection-id> --jq https_url
+   ```
+
+   Use the collection UUID for `collection_id` and the returned URL for `collection_url` (do not append `/data`; the client does that).
+
+## Build and install
+
+```sh
+git clone https://github.com/tylern4/globus-fuse-mount.git
+cd globus-fuse-mount
+cargo build --release
+```
+
+The binary is written to `target/release/globus-fuse-mount`. Put it on your `PATH` if you want to invoke it by name.
+
+## Configuration
+
+Copy [examples/config.toml](examples/config.toml) to `~/.config/globus-fuse-mount/config.toml`, uncomment the fields you need, and fill in your values. Pass another location with `-c/--config <FILE>`. Every field has an environment variable override, and the environment wins over the file. A missing default config file is allowed as long as the environment supplies everything.
+
+Defaults: `remote_root = "/"`, `metadata_ttl_secs = 30`, `allow_other = false`, `require_data_access_scope = false`, `uid`/`gid` are the current process identity, and `cache_dir` is the platform cache directory plus `globus-fuse-mount`. `auth_url` defaults to `https://auth.globus.org/v2/oauth2/token` and `transfer_url` to `https://transfer.api.globus.org/v0.10`. `collection_id`, `collection_url`, `mount_point`, and one credential are required.
+
+Minimal example using client credentials:
+
+```toml
+client_id = "00000000-0000-0000-0000-000000000000"
+client_secret = "replace-me"
+collection_id = "00000000-0000-0000-0000-000000000000"
+collection_url = "https://collection.example.org"
+remote_root = "/"
+mount_point = "/path/to/mountpoint"
+cache_dir = "/path/to/cache"
+require_data_access_scope = true
+```
+
+Available fields and their environment overrides:
+
+| Field | Environment variable |
+| --- | --- |
+| `client_id` | `GLOBUS_CLIENT_ID` |
+| `client_secret` | `GLOBUS_CLIENT_SECRET` |
+| `refresh_token` | `GLOBUS_REFRESH_TOKEN` |
+| `collection_id` | `GLOBUS_COLLECTION_ID` |
+| `collection_url` | `GLOBUS_COLLECTION_URL` |
+| `remote_root` | `GLOBUS_REMOTE_ROOT` |
+| `mount_point` | `GLOBUS_MOUNT_POINT` |
+| `cache_dir` | `GLOBUS_CACHE_DIR` |
+| `require_data_access_scope` | `GLOBUS_DATA_ACCESS` |
+| `allow_other` | `GLOBUS_ALLOW_OTHER` |
+| `uid` | `GLOBUS_UID` |
+| `gid` | `GLOBUS_GID` |
+| `metadata_ttl_secs` | `GLOBUS_METADATA_TTL_SECS` |
+| `auth_url` | `GLOBUS_AUTH_URL` |
+| `transfer_url` | `GLOBUS_TRANSFER_URL` |
+
+## Authentication
+
+Two flows are supported. Pick one.
+
+**Client credentials.** Set `client_id` and `client_secret` (or `GLOBUS_CLIENT_ID` / `GLOBUS_CLIENT_SECRET`). This is the usual choice for services and non-interactive jobs. The client must be authorized on the collection.
+
+**Refresh token (interactive PKCE).** Run:
+
+```sh
+globus-fuse-mount login --config /path/to/config.toml
+```
+
+Complete the browser login. The token is saved to `~/.config/globus-fuse-mount/token.json` with mode `0600` (its parent directory is `0700`). To use it, still set `refresh_token` in the config file or `GLOBUS_REFRESH_TOKEN` in the environment. Set `require_data_access_scope = true` (or `GLOBUS_DATA_ACCESS=1`) for mapped collections so the token includes `data_access` alongside `https`.
+
+## Mounting and unmounting
+
+The CLI is `globus-fuse-mount [OPTIONS] <COMMAND>`. Global options are `-c, --config <FILE>` and `-v, --verbose` (repeatable). Commands are `mount [MOUNTPOINT] [--allow-other]`, `ls <PATH>`, `stat <PATH>`, `check`, and `login`.
+
+**Linux:**
+
+```sh
+globus-fuse-mount --config ~/.config/globus-fuse-mount/config.toml mount ~/mnt/globus
+fusermount3 -u ~/mnt/globus
+```
+
+**macOS** (as the logged-in user, without `sudo`):
+
+```sh
+globus-fuse-mount --config ~/.config/globus-fuse-mount/config.toml mount ~/mnt/globus
+umount ~/mnt/globus
+```
+
+The mount point can be given as the positional `MOUNTPOINT` argument or set as `mount_point` in the config.
+
+## CLI examples
+
+```sh
+# Validate configuration, credentials, and collection reachability.
+globus-fuse-mount check --config ~/.config/globus-fuse-mount/config.toml
+
+# Inspect remote paths without mounting.
+globus-fuse-mount ls /docs
+globus-fuse-mount stat /docs/readme.txt
+
+# Interactive login (stores a refresh token).
+globus-fuse-mount login
+
+# Mount with an explicit mount point and verbose logging.
+globus-fuse-mount -vv --config config.toml mount /mnt/globus
+
+# Mount with allow_other (Linux also needs user_allow_other in /etc/fuse.conf).
+globus-fuse-mount --config config.toml mount /mnt/globus --allow-other
+```
+
+`ls` and `stat` take paths inside the collection root (absolute paths beginning with `/`). `check` stats the configured root and fails if it is not a directory.
+
+## Troubleshooting
+
+- **`Transport endpoint is not connected`** — the FUSE process exited. Unmount (`fusermount3 -u` or `umount`), then remount and inspect the logs.
+- **`fuse: device not found` / `permission denied` on Linux** — install libfuse3, load the `fuse` module, and ensure your user can mount FUSE filesystems.
+- **`mount_macfuse: the file system is not available` on macOS** — your macFUSE is too old. Upgrade to the latest cask release (FSKit backend), re-enable its File System Extension, and retry. This project's `fuser` dependency does not support the older kernel-extension backend.
+- **`allow_other` is rejected on Linux** — add `user_allow_other` to `/etc/fuse.conf`.
+- **Metadata works but reads/writes fail with permission denied** — the token is missing the `data_access` scope; enable `require_data_access_scope` for mapped collections and re-login.
+- **Deleted files reappear briefly** — deletes are asynchronous Globus tasks; wait for the task to finish.
+- **`408`/`504`/`429` or timeouts** — the Transfer API or HTTPS endpoint was temporarily unavailable; retry. Raise `metadata_ttl_secs` to reduce API traffic.
+- For verbose diagnostics, set `RUST_LOG=debug` (or `trace`) in the environment, or pass `-v` / `-vv` to the CLI.
+
+## Security notes
+
+- Keep any token file at mode `0600`. Never commit credentials; prefer environment variables in CI.
+- The cache directory holds **plaintext file contents**. Use a private directory and remove it when you decommission the mount.
+- `allow_other` exposes the mount to other local users; enable it only when that is intended.
+- Bytes are transferred over the collection's HTTPS interface, but the local cache and mount are only as secure as the host and its permissions.
+- Because there is no concurrent-writer safety, do not use the mount as shared storage for multiple simultaneous editors.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
