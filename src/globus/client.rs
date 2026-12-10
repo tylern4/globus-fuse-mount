@@ -280,6 +280,9 @@ impl GlobusRemote for GlobusClient {
 
     fn upload(&self, src: &Path, path: &str) -> Result<(), RemoteError> {
         let url = self.data_url(&self.full_path(path))?;
+        // An explicit Content-Length avoids chunked transfer encoding, which
+        // some HTTPS endpoints (and simple servers) do not accept.
+        let length = std::fs::metadata(src)?.len();
         self.send_with_auth(TokenKind::Https, |token| {
             let file = File::open(src)?;
             Ok(self
@@ -287,6 +290,7 @@ impl GlobusRemote for GlobusClient {
                 .put(url.clone())
                 .bearer_auth(token)
                 .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                .header(reqwest::header::CONTENT_LENGTH, length)
                 .body(reqwest::blocking::Body::new(file)))
         })?;
         Ok(())

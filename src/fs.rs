@@ -451,6 +451,27 @@ impl Filesystem for GlobusFs {
         }
     }
 
+    fn fsync(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        fh: FileHandle,
+        _datasync: bool,
+        reply: ReplyEmpty,
+    ) {
+        let (path, _) = match self.handle_path(fh) {
+            Ok(handle) => handle,
+            Err(errno) => {
+                reply.error(errno);
+                return;
+            }
+        };
+        match self.sync_path(&path) {
+            Ok(()) => reply.ok(),
+            Err(err) => reply.error(reply_errno(&err)),
+        }
+    }
+
     fn release(
         &self,
         _req: &Request,
@@ -540,6 +561,51 @@ impl Filesystem for GlobusFs {
             FileHandle(fh),
             FopenFlags::empty(),
         );
+    }
+
+    /// macFUSE's FSKit backend creates new files with `mknod` followed by
+    /// `open`, rather than the `create` request Linux sends.
+    fn mknod(
+        &self,
+        _req: &Request,
+        parent: INodeNo,
+        name: &OsStr,
+        mode: u32,
+        _umask: u32,
+        _rdev: u32,
+        _owner: Owner,
+        reply: ReplyEntry,
+    ) {
+        if mode & libc::S_IFMT as u32 != libc::S_IFREG as u32 {
+            reply.error(Errno::ENOSYS);
+            return;
+        }
+        let path = match self.child_path(parent, name) {
+            Ok(path) => path,
+            Err(errno) => {
+                reply.error(errno);
+                return;
+            }
+        };
+        match self.remote.stat(&path) {
+            Ok(_) => {
+                reply.error(Errno::EEXIST);
+                return;
+            }
+            Err(RemoteError::NotFound(_)) => {}
+            Err(err) => {
+                reply.error(reply_errno(&err));
+                return;
+            }
+        }
+        if let Err(err) = self.cache.create_empty(&path) {
+            reply.error(reply_errno(&err));
+            return;
+        }
+        self.cache.mark_dirty(&path);
+        let ino = INodeNo(self.inodes.get_or_insert(&path));
+        let attr = self.local_attr(ino, &path, FileType::RegularFile, (mode & 0o7777) as u16);
+        reply.entry(&self.ttl(), &attr, Generation(0));
     }
 
     fn mkdir(
@@ -693,20 +759,22 @@ impl Filesystem for GlobusFs {
         _kill_suid_gid: bool,
         reply: ReplyAttr,
     ) {
+        // macFUSE's FSKit backend follows CREATE with a SETATTR carrying the
+        // mounting user's uid/gid. We already report config.uid/config.gid, so
+        // accept those as no-ops. Timestamp/permission changes are not
+        // supported by the Globus API.
         if mode.is_some()
-            || uid.is_some()
-            || gid.is_some()
             || atime.is_some()
             || mtime.is_some()
             || ctime.is_some()
-            || crtime.is_some()
             || chgtime.is_some()
             || bkuptime.is_some()
-            || flags.is_some()
+            || flags.is_some_and(|f| !f.is_empty())
         {
             reply.error(Errno::ENOSYS);
             return;
         }
+        let _ = (uid, gid, crtime);
         let path = match self.path_of(ino) {
             Ok(path) => path,
             Err(errno) => {
@@ -715,9 +783,26 @@ impl Filesystem for GlobusFs {
             }
         };
         let Some(size) = size else {
-            // Nothing to change: answer with current attributes.
+            // Nothing to change: answer with current attributes. A freshly
+            // created file is still only in the cache, so fall back to its
+            // local attributes rather than reporting ENOENT.
             match self.remote.stat(&path) {
-                Ok(metadata) => reply.attr(&self.ttl(), &self.attr_from_metadata(ino, &metadata)),
+                Ok(metadata) => {
+                    let mut attr = self.attr_from_metadata(ino, &metadata);
+                    if self.cache.is_dirty(&path) {
+                        if let Ok(local) = std::fs::metadata(self.cache.local_path(&path)) {
+                            attr.size = local.len();
+                            attr.blocks = attr.size.div_ceil(512);
+                        }
+                    }
+                    reply.attr(&self.ttl(), &attr);
+                }
+                Err(RemoteError::NotFound(_)) if self.cache.is_dirty(&path) => {
+                    reply.attr(
+                        &self.ttl(),
+                        &self.local_attr(ino, &path, FileType::RegularFile, 0o600),
+                    );
+                }
                 Err(err) => reply.error(reply_errno(&err)),
             }
             return;
