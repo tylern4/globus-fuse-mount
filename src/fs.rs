@@ -14,7 +14,8 @@ use fuser::{
     AccessFlags, BsdFileFlags, Config as MountConfig, Errno, FileAttr, FileHandle, FileType,
     Filesystem, FopenFlags, Generation, INodeNo, KernelConfig, LockOwner, MountOption, OpenAccMode,
     OpenFlags, Owner, RenameFlags, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory, ReplyEmpty,
-    ReplyEntry, ReplyOpen, ReplyStatfs, ReplyWrite, Request, SessionACL, TimeOrNow, WriteFlags,
+    ReplyEntry, ReplyOpen, ReplyStatfs, ReplyWrite, ReplyXattr, Request, SessionACL, TimeOrNow,
+    WriteFlags,
 };
 
 use crate::cache::CacheManager;
@@ -168,8 +169,13 @@ fn file_type(kind: RemoteKind) -> FileType {
 }
 
 fn reply_errno(err: &RemoteError) -> Errno {
-    tracing::warn!("globus operation failed: {err}");
-    Errno::from_i32(err.errno())
+    let errno = err.errno();
+    // Negative lookups are normal: macOS Finder probes for `._.` AppleDouble
+    // files constantly. Log real failures only.
+    if errno != libc::ENOENT {
+        tracing::warn!("globus operation failed: {err}");
+    }
+    Errno::from_i32(errno)
 }
 
 impl Filesystem for GlobusFs {
@@ -836,6 +842,44 @@ impl Filesystem for GlobusFs {
 
     fn statfs(&self, _req: &Request, _ino: INodeNo, reply: ReplyStatfs) {
         reply.statfs(0, 0, 0, 0, 0, 4096, 255, 4096);
+    }
+
+    fn getxattr(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        _name: &OsStr,
+        _size: u32,
+        reply: ReplyXattr,
+    ) {
+        // Globus has no extended attributes. Report the attribute as absent
+        // rather than leaving fuser's "Not Implemented" warning in the log.
+        reply.error(Errno::NO_XATTR);
+    }
+
+    fn listxattr(&self, _req: &Request, _ino: INodeNo, size: u32, reply: ReplyXattr) {
+        if size == 0 {
+            reply.size(0);
+        } else {
+            reply.data(&[]);
+        }
+    }
+
+    fn setxattr(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        _name: &OsStr,
+        _value: &[u8],
+        _flags: i32,
+        _position: u32,
+        reply: ReplyEmpty,
+    ) {
+        reply.error(Errno::ENOTSUP);
+    }
+
+    fn removexattr(&self, _req: &Request, _ino: INodeNo, _name: &OsStr, reply: ReplyEmpty) {
+        reply.error(Errno::ENOTSUP);
     }
 
     fn access(&self, _req: &Request, ino: INodeNo, _mask: AccessFlags, reply: ReplyEmpty) {

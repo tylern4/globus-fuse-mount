@@ -81,7 +81,8 @@ fn main() -> Result<()> {
         }
         Command::Check => {
             cfg.validate()?;
-            check(&cfg)?;
+            let remote = GlobusClient::new(&cfg)?;
+            check(&remote, &cfg)?;
             Ok(())
         }
         Command::Ls { path } => {
@@ -136,14 +137,13 @@ fn main() -> Result<()> {
             }
             cfg.validate()?;
             let remote = GlobusClient::new(&cfg)?;
-            check(&cfg)?;
+            check(&remote, &cfg)?;
             fs::mount(Arc::new(remote), cfg)
         }
     }
 }
 
-fn check(cfg: &Config) -> Result<()> {
-    let remote = GlobusClient::new(cfg)?;
+fn check(remote: &dyn GlobusRemote, cfg: &Config) -> Result<()> {
     // The client joins remote_root onto FUSE-relative paths, so the mount
     // root is always "/". Passing remote_root here would double the prefix.
     let meta = remote
