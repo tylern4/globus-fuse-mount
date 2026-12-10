@@ -25,7 +25,9 @@ Read these before relying on the mount for real work:
 ### macOS
 
 - macFUSE with its FSKit backend: `brew install --cask macfuse` (5.5.0 is known to work). No third-party kernel extension is needed.
-- Enable the macFUSE **File System Extension** in **System Settings > General > Login Items & Extensions > File System Extensions**. This is a one-time, per-user action that macOS does not allow an app to perform for you. If it is off, mounting fails with `MFMount() failed: macFUSE's file system extension needs to be enabled`.
+- Enable the macFUSE **File System Extension**: open **System Settings > General > Login Items & Extensions**, scroll to the **Extensions** section, select the **By Category** tab (not *By Application*), open the **File System Extensions** row, and switch on **macFUSE** (and **macFUSE (local)** if listed). This is a one-time, per-user action macOS does not allow an app to perform for you. If it is off, mounting fails with `MFMount() failed: macFUSE's file system extension needs to be enabled`.
+- To register the extensions if they are absent from that list, launch `/Library/Filesystems/macfuse.fs/Contents/Resources/macfuse.app` once, or run `/Library/Filesystems/macfuse.fs/Contents/Resources/macfuse.app/Contents/MacOS/macfuse install --force`. Verify with `pluginkit -m -A -D -v -p com.apple.fskit.fsmodule | grep macfuse`.
+- FSKit mounts must be directly under `/Volumes` (for example `/Volumes/globus`), not in a home directory or `/tmp`. macOS creates/removes the volume; a mount point elsewhere fails.
 - macOS 27 or newer is required by the `fuser` revision pinned in `Cargo.toml`.
 - Mount as the logged-in user; **do not use `sudo`**.
 - The pinned `fuser` git revision is intentional: the crates.io `fuser` 0.19.0 release only supports macFUSE's kernel-extension backend and cannot use FSKit.
@@ -151,7 +153,8 @@ globus-fuse-mount --config config.toml mount /mnt/globus --allow-other
 
 - **`Transport endpoint is not connected`** — the FUSE process exited. Unmount (`fusermount3 -u` or `umount`), then remount and inspect the logs.
 - **`fuse: device not found` / `permission denied` on Linux** — install libfuse3, load the `fuse` module, and ensure your user can mount FUSE filesystems.
-- **`MFMount() failed` or `File system extension not enabled` on macOS** — enable the macFUSE File System Extension under **System Settings > General > Login Items & Extensions > File System Extensions**, then retry. No kernel extension or reboot is needed.
+- **`MFMount() failed` or `File system extension not enabled` on macOS** — use the **By Category** tab in **System Settings > General > Login Items & Extensions**, open **File System Extensions**, and switch on **macFUSE**. If it is not listed, register it with `macfuse install --force` (see Prerequisites). No kernel extension or reboot is needed.
+- **Mount fails with an invalid mount point on macOS** — use a path directly under `/Volumes`; FSKit does not support other locations.
 - **`allow_other` is rejected on Linux** — add `user_allow_other` to `/etc/fuse.conf`.
 - **Metadata works but reads/writes fail with permission denied** — the token is missing the `data_access` scope; enable `require_data_access_scope` for mapped collections and re-login.
 - **Deleted files reappear briefly** — deletes are asynchronous Globus tasks; wait for the task to finish.
