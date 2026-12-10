@@ -5,7 +5,7 @@
 Install the platform prerequisites first:
 
 - **Linux:** `sudo apt install libfuse3-dev pkg-config`
-- **macOS:** `brew install --cask macfuse && brew upgrade --cask macfuse`, then enable File System Extensions in **System Settings > General > Login Items & Extensions > File System Extensions**. Use the latest macFUSE release (FSKit backend); `fuser` 0.19 does not support the older kernel-extension backend. macFUSE is only needed to actually mount a filesystem; it is not required to build or test the crate.
+- **macOS:** `brew install --cask macfuse` (5.5.0 works). `fuser` 0.19 uses macFUSE's libfuse2/kernel-extension backend. On Apple Silicon, approve the third-party kernel extension in **System Settings > Privacy & Security** and reboot before mounting. macFUSE is only needed to actually mount a filesystem; it is not required to build or test the crate.
 
 Rust 1.85 or newer (edition 2024) is required.
 

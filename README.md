@@ -24,9 +24,9 @@ Read these before relying on the mount for real work:
 
 ### macOS
 
-- The **latest** macFUSE release (with its FSKit backend): `brew install --cask macfuse && brew upgrade --cask macfuse`. Older macFUSE releases that use the kernel extension are not supported by `fuser` 0.19 and will fail with `mount_macfuse: the file system is not available`.
-- Enable **File System Extensions** for macFUSE in **System Settings > General > Login Items & Extensions > File System Extensions**.
-- macOS 27 or newer.
+- macFUSE: `brew install --cask macfuse` (5.5.0 is known to work). `fuser` 0.19 uses macFUSE's libfuse2/kernel-extension backend on macOS.
+- On Apple Silicon, allow third-party kernel extensions: after installation, open **System Settings > Privacy & Security** and approve the macFUSE system software prompt, then reboot. Without this, mounting fails with `mount_macfuse: the file system is not available` or `libfuse's fuse_mount_compat25() failed`.
+- `fuser` 0.19 documents macOS 10.9 or newer; macOS 27 is not required.
 - Mount as the logged-in user; **do not use `sudo`**.
 
 ## Globus setup
@@ -150,7 +150,7 @@ globus-fuse-mount --config config.toml mount /mnt/globus --allow-other
 
 - **`Transport endpoint is not connected`** — the FUSE process exited. Unmount (`fusermount3 -u` or `umount`), then remount and inspect the logs.
 - **`fuse: device not found` / `permission denied` on Linux** — install libfuse3, load the `fuse` module, and ensure your user can mount FUSE filesystems.
-- **`mount_macfuse: the file system is not available` on macOS** — your macFUSE is too old. Upgrade to the latest cask release (FSKit backend), re-enable its File System Extension, and retry. This project's `fuser` dependency does not support the older kernel-extension backend.
+- **`mount_macfuse: the file system is not available` / `libfuse's fuse_mount_compat25() failed` on macOS** — the macFUSE kernel extension is not approved or loaded. Approve it under **System Settings > Privacy & Security**, reboot, then retry. Check with `kmutil showloaded | grep macfuse`; the bundled helper `/Library/Filesystems/macfuse.fs/Contents/Resources/load_macfuse` can load it once approval is granted.
 - **`allow_other` is rejected on Linux** — add `user_allow_other` to `/etc/fuse.conf`.
 - **Metadata works but reads/writes fail with permission denied** — the token is missing the `data_access` scope; enable `require_data_access_scope` for mapped collections and re-login.
 - **Deleted files reappear briefly** — deletes are asynchronous Globus tasks; wait for the task to finish.
