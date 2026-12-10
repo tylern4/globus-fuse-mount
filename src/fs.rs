@@ -156,7 +156,13 @@ impl GlobusFs {
     fn sync_path(&self, path: &str) -> Result<(), RemoteError> {
         let lock = self.path_lock(path);
         let _guard = lock.lock().unwrap();
-        self.cache.sync(self.remote.as_ref(), path)
+        if let Err(err) = self.cache.sync(self.remote.as_ref(), path) {
+            // Never hide an upload failure: the kernel may ignore errors from
+            // RELEASE, so this is the user's only signal that data was lost.
+            tracing::error!("failed to upload cached file {path}: {err}");
+            return Err(err);
+        }
+        Ok(())
     }
 }
 
