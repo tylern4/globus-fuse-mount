@@ -65,25 +65,30 @@ impl GlobusClient {
     pub fn new(config: &Config) -> anyhow::Result<Self> {
         config.validate().map_err(|e| anyhow!("{e}"))?;
         let provider = Arc::new(TokenProvider::new(config)?);
-        Ok(Self::with_provider(provider, config))
+        Self::with_provider(provider, config)
     }
 
     /// Build a client using a caller-supplied provider. Useful for tests and
     /// for sharing a token cache between several clients.
-    pub fn with_provider(provider: Arc<TokenProvider>, config: &Config) -> Self {
+    pub fn with_provider(provider: Arc<TokenProvider>, config: &Config) -> anyhow::Result<Self> {
         let http = Client::builder()
             .timeout(Duration::from_secs(300))
             .build()
             .expect("building reqwest blocking client");
-        Self {
+        let collection_url = if config.collection_url.trim().is_empty() {
+            discover_collection_url(&provider, config)?
+        } else {
+            config.collection_url.trim_end_matches('/').to_string()
+        };
+        Ok(Self {
             config: config.clone(),
             provider,
             http,
             transfer_url: config.transfer_url.trim_end_matches('/').to_string(),
-            collection_url: config.collection_url.trim_end_matches('/').to_string(),
+            collection_url,
             remote_root: config.remote_root.clone(),
             endpoint_id: config.collection_id.clone(),
-        }
+        })
     }
 
     /// The configuration this client was built with.
@@ -396,6 +401,52 @@ impl GlobusRemote for GlobusClient {
             thread::sleep(DELETE_POLL_INTERVAL);
         }
     }
+}
+
+/// Look up the collection's HTTPS data interface from the Transfer API.
+///
+/// The only identifier needed in the config is the collection UUID; its
+/// `https_server` is part of the endpoint document returned by Globus.
+fn discover_collection_url(
+    provider: &TokenProvider,
+    config: &Config,
+) -> Result<String, RemoteError> {
+    let http = Client::builder().timeout(Duration::from_secs(30)).build()?;
+    let url = format!(
+        "{}/endpoint/{}",
+        config.transfer_url.trim_end_matches('/'),
+        config.collection_id
+    );
+    let send = |token: &str| {
+        http.get(&url)
+            .bearer_auth(token)
+            .send()
+            .map_err(RemoteError::from)
+    };
+    let response = send(&provider.transfer_token()?)?;
+    let response = if response.status().as_u16() == 401 {
+        provider.refresh()?;
+        send(&provider.transfer_token()?)?
+    } else {
+        response
+    };
+    let document: Value = checked(response)?.json()?;
+    let https_server = document
+        .get("https_server")
+        .or_else(|| document.get("https_url"))
+        .and_then(Value::as_str)
+        .filter(|url| !url.trim().is_empty())
+        .ok_or_else(|| {
+            RemoteError::Other(format!(
+                "collection {} does not advertise an HTTPS data interface",
+                config.collection_id
+            ))
+        })?;
+    tracing::info!(
+        "discovered HTTPS base URL {https_server} for collection {}",
+        config.collection_id
+    );
+    Ok(https_server.trim_end_matches('/').to_string())
 }
 
 /// Map a non-success HTTP response into a remote error, preserving the
@@ -717,6 +768,34 @@ mod tests {
             ));
         }
         None
+    }
+
+    #[test]
+    fn discovers_collection_url_from_endpoint_document() {
+        let stub = StubServer::start(|request| {
+            if let Some(response) = token_handler(request) {
+                return response;
+            }
+            assert!(request.starts_with("GET /v0.10/endpoint/collection"));
+            assert!(
+                request
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer transfer-token")
+            );
+            (
+                200,
+                json!({
+                    "DATA_TYPE": "endpoint",
+                    "display_name": "Test Collection",
+                    "https_server": "https://discovered.example.org/"
+                })
+                .to_string(),
+            )
+        });
+        let mut config = config_for(&stub, false);
+        config.collection_url = String::new();
+        let client = GlobusClient::new(&config).unwrap();
+        assert_eq!(client.collection_url, "https://discovered.example.org");
     }
 
     #[test]

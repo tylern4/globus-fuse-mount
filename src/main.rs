@@ -144,20 +144,17 @@ fn main() -> Result<()> {
 
 fn check(cfg: &Config) -> Result<()> {
     let remote = GlobusClient::new(cfg)?;
-    let root = if cfg.remote_root.is_empty() {
-        "/"
-    } else {
-        &cfg.remote_root
-    };
+    // The client joins remote_root onto FUSE-relative paths, so the mount
+    // root is always "/". Passing remote_root here would double the prefix.
     let meta = remote
-        .stat(root)
-        .with_context(|| format!("cannot access collection root {root:?}"))?;
+        .stat("/")
+        .with_context(|| format!("cannot access collection root {:?}", cfg.remote_root))?;
     if meta.kind != RemoteKind::Directory {
-        bail!("collection root {root:?} is not a directory");
+        bail!("collection root {:?} is not a directory", cfg.remote_root);
     }
     println!(
         "OK: collection {} root {} is accessible",
-        cfg.collection_id, meta.path
+        cfg.collection_id, cfg.remote_root
     );
     Ok(())
 }

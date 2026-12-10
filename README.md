@@ -36,13 +36,7 @@ Read these before relying on the mount for real work:
 
 1. **Register a client** with Globus Auth (for example through the Globus Developer Portal) and note its client ID and secret.
 2. **Grant the client access to the collection.** The identity/client must have permission on the collection. For a mapped collection, make sure it may request the `data_access` scope needed to read and write file bytes.
-3. **Find the collection id and HTTPS endpoint.** With the Globus CLI:
-
-   ```sh
-   globus gcs collection show <collection-id> --jq https_url
-   ```
-
-   Use the collection UUID for `collection_id` and the returned URL for `collection_url` (do not append `/data`; the client does that).
+3. **Find the collection UUID** in the Globus web app or with `globus gcs collection list`. That is the only collection value you need in the config: at startup the client reads the collection's endpoint document and uses its `https_server` URL for file data. You can optionally set `collection_url` yourself to override discovery (do not append `/data`).
 
 ## Build and install
 
@@ -58,7 +52,7 @@ The binary is written to `target/release/globus-fuse-mount`. Put it on your `PAT
 
 Copy [examples/config.toml](examples/config.toml) to `~/.config/globus-fuse-mount/config.toml`, uncomment the fields you need, and fill in your values. Pass another location with `-c/--config <FILE>`. Every field has an environment variable override, and the environment wins over the file. A missing default config file is allowed as long as the environment supplies everything.
 
-Defaults: `remote_root = "/"`, `metadata_ttl_secs = 30`, `allow_other = false`, `require_data_access_scope = false`, `uid`/`gid` are the current process identity, and `cache_dir` is the platform cache directory plus `globus-fuse-mount`. `auth_url` defaults to `https://auth.globus.org/v2/oauth2/token` and `transfer_url` to `https://transfer.api.globus.org/v0.10`. `collection_id`, `collection_url`, `mount_point`, and one credential are required.
+Defaults: `remote_root = "/"`, `metadata_ttl_secs = 30`, `allow_other = false`, `require_data_access_scope = false`, `uid`/`gid` are the current process identity, and `cache_dir` is the platform cache directory plus `globus-fuse-mount`. `auth_url` defaults to `https://auth.globus.org/v2/oauth2/token` and `transfer_url` to `https://transfer.api.globus.org/v0.10`. `collection_id`, `mount_point`, and one credential are required. `collection_url` is optional: it is discovered from the collection ID via the Transfer API at startup.
 
 Minimal example using client credentials:
 
@@ -66,7 +60,6 @@ Minimal example using client credentials:
 client_id = "00000000-0000-0000-0000-000000000000"
 client_secret = "replace-me"
 collection_id = "00000000-0000-0000-0000-000000000000"
-collection_url = "https://collection.example.org"
 remote_root = "/"
 mount_point = "/path/to/mountpoint"
 cache_dir = "/path/to/cache"
@@ -81,7 +74,7 @@ Available fields and their environment overrides:
 | `client_secret` | `GLOBUS_CLIENT_SECRET` |
 | `refresh_token` | `GLOBUS_REFRESH_TOKEN` |
 | `collection_id` | `GLOBUS_COLLECTION_ID` |
-| `collection_url` | `GLOBUS_COLLECTION_URL` |
+| `collection_url` (optional; discovered from `collection_id`) | `GLOBUS_COLLECTION_URL` |
 | `remote_root` | `GLOBUS_REMOTE_ROOT` |
 | `mount_point` | `GLOBUS_MOUNT_POINT` |
 | `cache_dir` | `GLOBUS_CACHE_DIR` |

@@ -23,9 +23,9 @@
 # Environment: GLOBUS_COLLECTION_ID
 # collection_id = "00000000-0000-0000-0000-000000000000"
 
-# Base URL of the collection's HTTPS data interface. This is the `https_url`
-# reported by `globus gcs collection show <id> --jq https_url`; do not append
-# `/data` here (the client does that).
+# Optional override for the collection's HTTPS data interface. When unset,
+# the client discovers it from collection_id via the Transfer API at startup.
+# If set, use the `https_server` reported by Globus and do not append `/data`.
 # Environment: GLOBUS_COLLECTION_URL
 # collection_url = "https://collection.example.org"
 

@@ -31,7 +31,8 @@ pub struct Config {
     pub refresh_token: Option<String>,
     pub collection_id: String,
     /// Collection HTTPS base URL, e.g. `https://g-abc.example.gaccess.io`.
-    /// This must not include the `/data` suffix.
+    /// When empty, the client discovers it from the collection ID via the
+    /// Transfer API. Must not include the `/data` suffix when set explicitly.
     pub collection_url: String,
     /// Path inside the collection that maps to the FUSE root.
     pub remote_root: String,
@@ -164,16 +165,17 @@ impl Config {
         if self.collection_id.trim().is_empty() {
             bail!("collection_id is required");
         }
-        if self.collection_url.trim().is_empty() {
-            bail!("collection_url is required");
-        }
-        let url = url::Url::parse(&self.collection_url)
-            .context("collection_url must be an absolute http(s) URL")?;
-        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-            bail!("collection_url must be an absolute http(s) URL");
-        }
-        if !url.path().trim_end_matches('/').is_empty() {
-            bail!("collection_url must be the collection base URL without /data or a path");
+        // The HTTPS base URL is discovered from the collection ID at startup.
+        // It may be set explicitly to override discovery, but is not required.
+        if !self.collection_url.trim().is_empty() {
+            let url = url::Url::parse(&self.collection_url)
+                .context("collection_url must be an absolute http(s) URL")?;
+            if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+                bail!("collection_url must be an absolute http(s) URL");
+            }
+            if !url.path().trim_end_matches('/').is_empty() {
+                bail!("collection_url must be the collection base URL without /data or a path");
+            }
         }
         if self.mount_point.as_os_str().is_empty() {
             bail!("mount_point is required");
@@ -506,15 +508,17 @@ mod tests {
         let mut config = Config::default();
         assert!(config.validate().is_err());
         config.collection_id = "col".into();
-        config.collection_url = "https://example.org".into();
         config.mount_point = PathBuf::from("/mnt/globus");
         assert!(config.validate().is_err(), "auth method is required");
         config.refresh_token = Some("refresh".into());
+        // The HTTPS URL is discovered from collection_id, so it is not required.
         assert!(config.validate().is_ok());
         config.collection_url = "not-a-url".into();
         assert!(config.validate().is_err());
         config.collection_url = "https://example.org/data".into();
         assert!(config.validate().is_err(), "/data suffix is not a base URL");
+        config.collection_url = "https://example.org".into();
+        assert!(config.validate().is_ok());
     }
 
     #[test]
