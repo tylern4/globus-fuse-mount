@@ -837,7 +837,7 @@ mod tests {
         assert_eq!(metadata.path, "/dir/file.txt");
         assert_eq!(metadata.name, "file.txt");
         assert_eq!(metadata.kind, RemoteKind::Directory);
-        assert_eq!(metadata.mode, libc::S_IFDIR as u32 | 0o750);
+        assert_eq!(metadata.mode, RemoteKind::Directory.type_bits() | 0o750);
         assert_eq!(metadata.size, 4096);
         assert_eq!(
             metadata.mtime,
@@ -915,10 +915,10 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].name, "one");
         assert_eq!(entries[0].kind, RemoteKind::File);
-        assert_eq!(entries[0].mode, libc::S_IFREG as u32 | 0o644);
+        assert_eq!(entries[0].mode, RemoteKind::File.type_bits() | 0o644);
         assert_eq!(entries[1].name, "two");
         assert_eq!(entries[1].kind, RemoteKind::Directory);
-        assert_eq!(entries[1].mode, libc::S_IFDIR as u32 | 0o700);
+        assert_eq!(entries[1].mode, RemoteKind::Directory.type_bits() | 0o700);
     }
 
     #[test]
@@ -1067,7 +1067,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             document.mode(RemoteKind::File),
-            libc::S_IFREG as u32 | 0o600
+            RemoteKind::File.type_bits() | 0o600
         );
         assert_eq!(
             parse_globus_time(document.last_modified.as_deref()),

@@ -18,8 +18,14 @@ pub enum RemoteKind {
     Symlink,
 }
 
+/// `S_IFMT` as `u32` on every target. The cast is needed on macOS, where the
+/// libc constants are narrower, but redundant on Linux.
+#[allow(clippy::unnecessary_cast)]
+pub(crate) const S_IFMT: u32 = libc::S_IFMT as u32;
+
 impl RemoteKind {
     /// POSIX mode bits for the object type (without permission bits).
+    #[allow(clippy::unnecessary_cast)]
     pub fn type_bits(self) -> u32 {
         match self {
             RemoteKind::File => libc::S_IFREG as u32,

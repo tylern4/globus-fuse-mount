@@ -593,7 +593,7 @@ impl Filesystem for GlobusFs {
         _owner: Owner,
         reply: ReplyEntry,
     ) {
-        if mode & libc::S_IFMT as u32 != libc::S_IFREG as u32 {
+        if mode & crate::globus::S_IFMT != RemoteKind::File.type_bits() {
             reply.error(Errno::ENOSYS);
             return;
         }

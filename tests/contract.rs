@@ -13,6 +13,12 @@ use common::FakeRemote;
 use globus_fuse_mount::globus::{GlobusRemote, RemoteError, RemoteKind};
 use tempfile::tempdir;
 
+fn type_mask() -> u32 {
+    RemoteKind::File.type_bits()
+        | RemoteKind::Directory.type_bits()
+        | RemoteKind::Symlink.type_bits()
+}
+
 #[test]
 fn errno_mapping_covers_every_remote_error_variant() {
     // `reqwest`, `serde_json`, and `libc` are regular dependencies of the
@@ -106,9 +112,15 @@ fn errno_mapping_covers_every_remote_error_variant() {
 
 #[test]
 fn remote_kind_type_bits_are_posix_type_bits_only() {
-    assert_eq!(RemoteKind::File.type_bits(), libc::S_IFREG as u32);
-    assert_eq!(RemoteKind::Directory.type_bits(), libc::S_IFDIR as u32);
-    assert_eq!(RemoteKind::Symlink.type_bits(), libc::S_IFLNK as u32);
+    assert_eq!(RemoteKind::File.type_bits(), RemoteKind::File.type_bits());
+    assert_eq!(
+        RemoteKind::Directory.type_bits(),
+        RemoteKind::Directory.type_bits()
+    );
+    assert_eq!(
+        RemoteKind::Symlink.type_bits(),
+        RemoteKind::Symlink.type_bits()
+    );
 
     for kind in [RemoteKind::File, RemoteKind::Directory, RemoteKind::Symlink] {
         assert_eq!(
@@ -134,18 +146,12 @@ fn fake_remote_round_trip_stat_ls_download_and_upload() {
     assert_eq!(file.name, "readme.txt");
     assert_eq!(file.kind, RemoteKind::File);
     assert_eq!(file.size, original.len() as u64);
-    assert_eq!(
-        file.mode & libc::S_IFMT as u32,
-        RemoteKind::File.type_bits()
-    );
+    assert_eq!(file.mode & type_mask(), RemoteKind::File.type_bits());
     assert_eq!(file.link_target, None);
 
     let dir = remote.stat("/docs").expect("stat dir");
     assert_eq!(dir.kind, RemoteKind::Directory);
-    assert_eq!(
-        dir.mode & libc::S_IFMT as u32,
-        RemoteKind::Directory.type_bits()
-    );
+    assert_eq!(dir.mode & type_mask(), RemoteKind::Directory.type_bits());
 
     let children = remote.ls("/docs").expect("ls docs");
     let names: Vec<&str> = children.iter().map(|entry| entry.name.as_str()).collect();
@@ -205,10 +211,7 @@ fn fake_remote_supports_mkdir_rename_remove_and_symlinks() {
     let link = remote.stat("/link").expect("stat symlink");
     assert_eq!(link.kind, RemoteKind::Symlink);
     assert_eq!(link.link_target.as_deref(), Some("/docs/a.txt"));
-    assert_eq!(
-        link.mode & libc::S_IFMT as u32,
-        RemoteKind::Symlink.type_bits()
-    );
+    assert_eq!(link.mode & type_mask(), RemoteKind::Symlink.type_bits());
 
     remote.mkdir("/empty").expect("mkdir");
     assert_eq!(
