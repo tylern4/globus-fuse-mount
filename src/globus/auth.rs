@@ -88,11 +88,6 @@ impl AuthConfig {
     }
 }
 
-/// Decide whether an environment value is a path rather than a raw token.
-fn looks_like_path(value: &str) -> bool {
-    value.contains('/') || value.contains('\\') || value.ends_with(".json")
-}
-
 fn read_token_file(path: &Path) -> Result<String> {
     let contents = fs::read_to_string(path)
         .with_context(|| format!("reading refresh token file {}", path.display()))?;
@@ -104,34 +99,29 @@ fn read_token_file(path: &Path) -> Result<String> {
 }
 
 /// Resolve the refresh token source in priority order:
-/// `GLOBUS_REFRESH_TOKEN`, the config's `refresh_token` path, then the default
-/// token file. A raw token in the environment is still accepted for backwards
-/// compatibility.
+/// `GLOBUS_REFRESH_TOKEN`, the config's `refresh_token`, then the default token
+/// file. Both configured values are file paths, never token strings.
 fn resolve_refresh_token(config: &Config) -> Result<(String, PathBuf)> {
-    let env_value = std::env::var("GLOBUS_REFRESH_TOKEN")
+    let configured = std::env::var("GLOBUS_REFRESH_TOKEN")
         .ok()
-        .filter(|value| !value.trim().is_empty());
-    let configured = config
-        .refresh_token
-        .as_deref()
-        .filter(|value| !value.trim().is_empty());
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            config
+                .refresh_token
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+        });
 
-    if let Some(value) = env_value.as_deref().or(configured) {
-        let path = Config::expand_home(value);
-        if path.is_file() {
-            return Ok((read_token_file(&path)?, path));
+    if let Some(value) = configured {
+        let path = Config::expand_home(&value);
+        if !path.is_file() {
+            bail!(
+                "refresh token file not found: {}. {}",
+                path.display(),
+                CREDENTIALS_HINT
+            );
         }
-        // Only the environment may still hold a literal token; config values
-        // are always paths.
-        if env_value.is_some() && !looks_like_path(value) {
-            let default = Config::token_cache_path()?;
-            return Ok((value.trim().to_string(), default));
-        }
-        bail!(
-            "refresh token file not found: {}. {}",
-            path.display(),
-            CREDENTIALS_HINT
-        );
+        return Ok((read_token_file(&path)?, path));
     }
 
     let default = Config::token_cache_path()?;

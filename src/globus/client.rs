@@ -683,31 +683,41 @@ mod tests {
                 while !thread_stop.load(Ordering::Relaxed) {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
-                            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                            let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
                             let mut buffer = Vec::new();
                             let mut chunk = [0u8; 4096];
                             let mut content_length = 0usize;
-                            while let Ok(n) = stream.read(&mut chunk) {
-                                if n == 0 {
-                                    break;
-                                }
-                                buffer.extend_from_slice(&chunk[..n]);
-                                let head = String::from_utf8_lossy(&buffer).into_owned();
-                                if content_length == 0 {
-                                    for line in head.lines() {
-                                        if let Some(value) = line
-                                            .to_ascii_lowercase()
-                                            .strip_prefix("content-length:")
+                            loop {
+                                match stream.read(&mut chunk) {
+                                    Ok(0) => break,
+                                    Ok(n) => {
+                                        buffer.extend_from_slice(&chunk[..n]);
+                                        let head = String::from_utf8_lossy(&buffer).into_owned();
+                                        if content_length == 0 {
+                                            for line in head.lines() {
+                                                if let Some(value) = line
+                                                    .to_ascii_lowercase()
+                                                    .strip_prefix("content-length:")
+                                                {
+                                                    content_length =
+                                                        value.trim().parse().unwrap_or(0);
+                                                }
+                                            }
+                                        }
+                                        if let Some(index) =
+                                            buffer.windows(4).position(|w| w == b"\r\n\r\n")
                                         {
-                                            content_length = value.trim().parse().unwrap_or(0);
+                                            if buffer.len() >= index + 4 + content_length {
+                                                break;
+                                            }
                                         }
                                     }
-                                }
-                                let head_end = buffer.windows(4).position(|w| w == b"\r\n\r\n");
-                                if let Some(index) = head_end {
-                                    if buffer.len() >= index + 4 + content_length {
-                                        break;
+                                    Err(ref err)
+                                        if err.kind() == std::io::ErrorKind::Interrupted =>
+                                    {
+                                        continue;
                                     }
+                                    Err(_) => break,
                                 }
                             }
                             let request = String::from_utf8_lossy(&buffer).into_owned();
