@@ -108,7 +108,9 @@ impl GlobusClient {
         join_remote_path(&self.remote_root, path)
     }
 
-    /// Build the HTTPS `/data` URL for a full collection path. `url`'s path
+    /// Build the HTTPS URL for a full collection path. Most GCS collections
+    /// serve files at `/<collection-path>`; `https_data_prefix` adds the
+    /// legacy `/data` segment for deployments that require it. `url`'s path
     /// segment API percent-encodes each component without losing `/`.
     fn data_url(&self, full_path: &str) -> Result<url::Url, RemoteError> {
         let mut url = url::Url::parse(&self.collection_url)
@@ -117,7 +119,10 @@ impl GlobusClient {
             let mut segments = url.path_segments_mut().map_err(|_| {
                 RemoteError::Other("collection_url cannot be used as a base URL".to_string())
             })?;
-            segments.pop_if_empty().push("data");
+            segments.pop_if_empty();
+            if self.config.https_data_prefix {
+                segments.push("data");
+            }
             for part in full_path.split('/').filter(|part| !part.is_empty()) {
                 segments.push(part);
             }
@@ -745,6 +750,7 @@ mod tests {
             client_secret: Some("secret".into()),
             collection_id: "collection".into(),
             collection_url: stub.url.clone(),
+            https_data_prefix: true,
             remote_root: "/base/".into(),
             mount_point: PathBuf::from("/mnt/globus"),
             require_data_access_scope: data_access,

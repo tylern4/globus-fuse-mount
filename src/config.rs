@@ -34,6 +34,10 @@ pub struct Config {
     /// When empty, the client discovers it from the collection ID via the
     /// Transfer API. Must not include the `/data` suffix when set explicitly.
     pub collection_url: String,
+    /// Whether HTTPS data URLs need the legacy `/data` prefix. Most GCS v5
+    /// collections serve files directly at `/<collection-path>`; this flag is
+    /// for deployments that require `/data/<collection-path>`.
+    pub https_data_prefix: bool,
     /// Path inside the collection that maps to the FUSE root.
     pub remote_root: String,
     pub mount_point: PathBuf,
@@ -57,6 +61,7 @@ impl fmt::Debug for Config {
             .field("refresh_token", &redacted(&self.refresh_token))
             .field("collection_id", &self.collection_id)
             .field("collection_url", &self.collection_url)
+            .field("https_data_prefix", &self.https_data_prefix)
             .field("remote_root", &self.remote_root)
             .field("mount_point", &self.mount_point)
             .field("cache_dir", &self.cache_dir)
@@ -109,6 +114,7 @@ impl Default for Config {
             refresh_token: None,
             collection_id: String::new(),
             collection_url: String::new(),
+            https_data_prefix: false,
             remote_root: "/".to_string(),
             mount_point: PathBuf::new(),
             cache_dir,
@@ -266,6 +272,9 @@ impl Config {
         if let Ok(value) = std::env::var("GLOBUS_DATA_ACCESS") {
             self.require_data_access_scope = parse_bool(&value, "GLOBUS_DATA_ACCESS")?;
         }
+        if let Ok(value) = std::env::var("GLOBUS_HTTPS_DATA_PREFIX") {
+            self.https_data_prefix = parse_bool(&value, "GLOBUS_HTTPS_DATA_PREFIX")?;
+        }
         if let Ok(value) = std::env::var("GLOBUS_ALLOW_OTHER") {
             self.allow_other = parse_bool(&value, "GLOBUS_ALLOW_OTHER")?;
         }
@@ -389,7 +398,7 @@ mod tests {
     // Environment variables are process-global; serialize tests that touch them.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    fn env_keys() -> [&'static str; 15] {
+    fn env_keys() -> [&'static str; 16] {
         [
             "GLOBUS_CLIENT_ID",
             "GLOBUS_CLIENT_SECRET",
@@ -400,6 +409,7 @@ mod tests {
             "GLOBUS_MOUNT_POINT",
             "GLOBUS_CACHE_DIR",
             "GLOBUS_DATA_ACCESS",
+            "GLOBUS_HTTPS_DATA_PREFIX",
             "GLOBUS_ALLOW_OTHER",
             "GLOBUS_UID",
             "GLOBUS_GID",
@@ -441,6 +451,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.remote_root, "/");
+        assert!(!config.https_data_prefix);
         assert_eq!(config.metadata_ttl_secs, 30);
         assert_eq!(config.auth_url, DEFAULT_AUTH_URL);
         assert_eq!(config.transfer_url, DEFAULT_TRANSFER_URL);

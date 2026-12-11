@@ -52,7 +52,7 @@ The binary is written to `target/release/globus-fuse-mount`. Put it on your `PAT
 
 Copy [examples/config.toml](examples/config.toml) to `~/.config/globus-fuse-mount/config.toml`, uncomment the fields you need, and fill in your values. Pass another location with `-c/--config <FILE>`. Every field has an environment variable override, and the environment wins over the file. A missing default config file is allowed as long as the environment supplies everything.
 
-Defaults: `remote_root = "/"`, `metadata_ttl_secs = 30`, `allow_other = false`, `require_data_access_scope = false`, `uid`/`gid` are the current process identity, and `cache_dir` is the platform cache directory plus `globus-fuse-mount`. `auth_url` defaults to `https://auth.globus.org/v2/oauth2/token` and `transfer_url` to `https://transfer.api.globus.org/v0.10`. `collection_id`, `mount_point`, and one credential are required. `collection_url` is optional: it is discovered from the collection ID via the Transfer API at startup.
+Defaults: `remote_root = "/"`, `metadata_ttl_secs = 30`, `allow_other = false`, `require_data_access_scope = false`, `uid`/`gid` are the current process identity, and `cache_dir` is the platform cache directory plus `globus-fuse-mount`. `auth_url` defaults to `https://auth.globus.org/v2/oauth2/token` and `transfer_url` to `https://transfer.api.globus.org/v0.10`. `collection_id`, `mount_point`, and one credential are required. `collection_url` is optional: it is discovered from the collection ID via the Transfer API at startup. `https_data_prefix = false` (the default) means file bytes are fetched from `https://<collection-host>/<collection-path>`, as in the Globus SDK's `GCSDownloader`; set it to `true` only for deployments that require the legacy `/data/<collection-path>` form.
 
 Minimal example using client credentials:
 
@@ -75,6 +75,7 @@ Available fields and their environment overrides:
 | `refresh_token` | `GLOBUS_REFRESH_TOKEN` |
 | `collection_id` | `GLOBUS_COLLECTION_ID` |
 | `collection_url` (optional; discovered from `collection_id`) | `GLOBUS_COLLECTION_URL` |
+| `https_data_prefix` (optional; default `false`) | `GLOBUS_HTTPS_DATA_PREFIX` |
 | `remote_root` | `GLOBUS_REMOTE_ROOT` |
 | `mount_point` | `GLOBUS_MOUNT_POINT` |
 | `cache_dir` | `GLOBUS_CACHE_DIR` |

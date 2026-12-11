@@ -29,6 +29,11 @@
 # Environment: GLOBUS_COLLECTION_URL
 # collection_url = "https://collection.example.org"
 
+# Most GCS collections serve file bytes at /<collection-path>. Set this to
+# true only if your collection requires /data/<collection-path>.
+# Environment: GLOBUS_HTTPS_DATA_PREFIX
+# https_data_prefix = false
+
 # Path inside the collection that becomes the root of the mount. Defaults to
 # the collection root when unset.
 # Environment: GLOBUS_REMOTE_ROOT
