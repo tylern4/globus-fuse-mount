@@ -72,7 +72,7 @@ Available fields and their environment overrides:
 | --- | --- |
 | `client_id` | `GLOBUS_CLIENT_ID` |
 | `client_secret` | `GLOBUS_CLIENT_SECRET` |
-| `refresh_token` | `GLOBUS_REFRESH_TOKEN` |
+| `refresh_token` (path to token file; default `~/.config/globus-fuse-mount/token.json`) | `GLOBUS_REFRESH_TOKEN` |
 | `collection_id` | `GLOBUS_COLLECTION_ID` |
 | `collection_url` (optional; discovered from `collection_id`) | `GLOBUS_COLLECTION_URL` |
 | `https_data_prefix` (optional; default `false`) | `GLOBUS_HTTPS_DATA_PREFIX` |
@@ -99,7 +99,7 @@ Two flows are supported. Pick one.
 globus-fuse-mount login --config /path/to/config.toml
 ```
 
-Complete the browser login, including the consent screen for the collection's `data_access` scope. The token is saved to `~/.config/globus-fuse-mount/token.json` with mode `0600` (its parent directory is `0700`). To use it, still set `refresh_token` in the config file or `GLOBUS_REFRESH_TOKEN` in the environment. Set `require_data_access_scope = true` (or `GLOBUS_DATA_ACCESS=1`) for mapped collections: the login then requests both the `https` scope and the `data_access` scope as a dependency of the Transfer scope, which is the consent Globus requires for user logins.
+Complete the browser login, including the consent screen for the collection's `data_access` scope. The token is saved to `~/.config/globus-fuse-mount/token.json` with mode `0600` (its parent directory is `0700`). That default path is used automatically when no client secret is configured. To use another file, set `refresh_token` in the config or `GLOBUS_REFRESH_TOKEN` to the **file path** (not the token string). While mounted, the client refreshes access tokens before they expire and writes any rotated refresh token back to that file. Set `require_data_access_scope = true` (or `GLOBUS_DATA_ACCESS=1`) for mapped collections: the login then requests both the `https` scope and the `data_access` scope as a dependency of the Transfer scope, which is the consent Globus requires for user logins.
 
 ## Mounting and unmounting
 

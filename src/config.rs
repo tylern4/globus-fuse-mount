@@ -28,6 +28,8 @@ pub const TRANSFER_SCOPE: &str = "urn:globus:auth:scope:transfer.api.globus.org:
 pub struct Config {
     pub client_id: String,
     pub client_secret: Option<String>,
+    /// Path to the JSON file written by `globus-fuse-mount login`. When unset,
+    /// `~/.config/globus-fuse-mount/token.json` is used.
     pub refresh_token: Option<String>,
     pub collection_id: String,
     /// Collection HTTPS base URL, e.g. `https://g-abc.example.gaccess.io`.
@@ -190,12 +192,20 @@ impl Config {
             .client_secret
             .as_deref()
             .is_some_and(|s| !s.trim().is_empty());
-        let has_refresh = self
+        let has_refresh_path = match self
             .refresh_token
             .as_deref()
-            .is_some_and(|s| !s.trim().is_empty());
-        if !has_secret && !has_refresh {
-            bail!("either client_secret or refresh_token is required");
+            .filter(|value| !value.trim().is_empty())
+        {
+            Some(value) => Self::expand_home(value).is_file(),
+            None => Self::token_cache_path().is_ok_and(|path| path.is_file()),
+        };
+        if !has_secret && !has_refresh_path {
+            bail!(
+                "no Globus credentials found: set client_id and client_secret, or run \
+                 `globus-fuse-mount login` (which writes the default token file), or set \
+                 refresh_token / GLOBUS_REFRESH_TOKEN to a token file path"
+            );
         }
         if self.remote_root.contains('\r') || self.remote_root.contains('\n') {
             bail!("remote_root contains an invalid character");
@@ -231,6 +241,16 @@ impl Config {
         } else {
             TRANSFER_SCOPE.to_string()
         }
+    }
+
+    /// Expand a leading `~/` in a user-supplied file path.
+    pub(crate) fn expand_home(value: &str) -> PathBuf {
+        if let Some(rest) = value.strip_prefix("~/") {
+            if let Some(home) = dirs::home_dir() {
+                return home.join(rest);
+            }
+        }
+        PathBuf::from(value)
     }
 
     /// Path of the cached refresh token (`~/.config/globus-fuse-mount/token.json`).
@@ -350,11 +370,12 @@ pub fn default_config_path() -> Result<PathBuf> {
 
 /// Persist a refresh token for non-interactive use. The file is created with
 /// mode `0600` and its parent directory with mode `0700` on Unix.
-pub fn save_refresh_token(token: &str) -> Result<PathBuf> {
-    if token.is_empty() {
+/// Atomically write a refresh token to `path`, creating a private parent
+/// directory and a `0600` file on Unix.
+pub fn write_refresh_token(path: &Path, token: &str) -> Result<()> {
+    if token.trim().is_empty() {
         bail!("refusing to save an empty refresh token");
     }
-    let path = Config::token_cache_path()?;
     let parent = path
         .parent()
         .context("token cache path has no parent directory")?;
@@ -366,27 +387,44 @@ pub fn save_refresh_token(token: &str) -> Result<PathBuf> {
             .with_context(|| format!("setting permissions on {}", parent.display()))?;
     }
 
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temp = path.with_extension(format!("tmp-{}-{nonce}", std::process::id()));
+
     #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
     let mut file = fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
-        .open(&path)
-        .with_context(|| format!("opening {}", path.display()))?;
-    file.write_all(token.trim().as_bytes())
+        .open(&temp)
+        .with_context(|| format!("opening {}", temp.display()))?;
+    let result = file
+        .write_all(token.trim().as_bytes())
         .and_then(|_| file.write_all(b"\n"))
-        .with_context(|| format!("writing {}", path.display()))?;
-    file.flush()
-        .with_context(|| format!("flushing {}", path.display()))?;
+        .and_then(|_| file.flush());
+    drop(file);
+    if let Err(err) = result {
+        let _ = fs::remove_file(&temp);
+        return Err(err).with_context(|| format!("writing {}", temp.display()));
+    }
+    fs::rename(&temp, path).with_context(|| format!("replacing token file {}", path.display()))?;
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
             .with_context(|| format!("setting permissions on {}", path.display()))?;
     }
+    Ok(())
+}
+
+/// Save a refresh token to the default location used by [`Config`].
+pub fn save_refresh_token(token: &str) -> Result<PathBuf> {
+    let path = Config::token_cache_path()?;
+    write_refresh_token(&path, token)?;
     Ok(path)
 }
 
@@ -531,12 +569,18 @@ mod tests {
 
     #[test]
     fn validation_requires_essential_fields() {
-        let mut config = Config::default();
-        assert!(config.validate().is_err());
-        config.collection_id = "col".into();
-        config.mount_point = PathBuf::from("/mnt/globus");
-        assert!(config.validate().is_err(), "auth method is required");
-        config.refresh_token = Some("refresh".into());
+        let mut config = Config {
+            collection_id: "col".into(),
+            mount_point: PathBuf::from("/mnt/globus"),
+            refresh_token: Some("/nonexistent/globus-token.json".into()),
+            ..Config::default()
+        };
+        assert!(config.validate().is_err(), "credentials are required");
+
+        let dir = tempfile::tempdir().unwrap();
+        let token_path = dir.path().join("token.json");
+        fs::write(&token_path, "refresh\n").unwrap();
+        config.refresh_token = Some(token_path.to_string_lossy().into_owned());
         // The HTTPS URL is discovered from collection_id, so it is not required.
         assert!(config.validate().is_ok());
         config.collection_url = "not-a-url".into();

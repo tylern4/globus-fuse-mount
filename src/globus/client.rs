@@ -782,7 +782,10 @@ mod tests {
             if let Some(response) = token_handler(request) {
                 return response;
             }
-            assert!(request.starts_with("GET /v0.10/endpoint/collection"));
+            assert!(
+                request.starts_with("GET /v0.10/endpoint/collection"),
+                "request was {request:?}"
+            );
             assert!(
                 request
                     .to_ascii_lowercase()

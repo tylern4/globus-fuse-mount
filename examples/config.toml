@@ -14,9 +14,11 @@
 # client_secret = "replace-me"
 
 # Refresh token flow: run `globus-fuse-mount login` for an interactive PKCE
-# login, then store the resulting refresh token here or in the environment.
+# login. The default token file (~/.config/globus-fuse-mount/token.json) is
+# used automatically. Set this only to use a different token file, and give
+# the file path, not the token itself. Rotated tokens are written back here.
 # Environment: GLOBUS_REFRESH_TOKEN
-# refresh_token = "replace-me"
+# refresh_token = "/path/to/token.json"
 
 # --- Collection --------------------------------------------------------------
 # Transfer API collection UUID.

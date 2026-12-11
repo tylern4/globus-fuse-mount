@@ -76,7 +76,9 @@ fn main() -> Result<()> {
             let path = config::save_refresh_token(&refresh_token)
                 .context("failed to persist refresh token")?;
             println!("Refresh token saved to {}", path.display());
-            println!("Set refresh_token in your config file (or GLOBUS_REFRESH_TOKEN) to use it.");
+            println!(
+                "The default path above is used automatically. To use another location, set refresh_token in the config file (or GLOBUS_REFRESH_TOKEN) to that file's path."
+            );
             Ok(())
         }
         Command::Check => {
