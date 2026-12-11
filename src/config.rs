@@ -212,8 +212,19 @@ impl Config {
     }
 
     /// Scope for the Globus Transfer API.
+    ///
+    /// Mapped (non-High-Assurance) collections require a dependent
+    /// `data_access` consent on the transfer scope. Client credentials grant
+    /// that consent by requesting it; a user login must actually grant it.
     pub fn transfer_scope(&self) -> String {
-        TRANSFER_SCOPE.to_string()
+        if self.require_data_access_scope {
+            format!(
+                "{}[*https://auth.globus.org/scopes/{}/data_access]",
+                TRANSFER_SCOPE, self.collection_id
+            )
+        } else {
+            TRANSFER_SCOPE.to_string()
+        }
     }
 
     /// Path of the cached refresh token (`~/.config/globus-fuse-mount/token.json`).
@@ -448,6 +459,10 @@ mod tests {
                 "https://auth.globus.org/scopes/col-1/https".to_string(),
                 "https://auth.globus.org/scopes/col-1/data_access".to_string(),
             ]
+        );
+        assert_eq!(
+            mapped.transfer_scope(),
+            format!("{TRANSFER_SCOPE}[*https://auth.globus.org/scopes/col-1/data_access]")
         );
     }
 

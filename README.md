@@ -98,7 +98,7 @@ Two flows are supported. Pick one.
 globus-fuse-mount login --config /path/to/config.toml
 ```
 
-Complete the browser login. The token is saved to `~/.config/globus-fuse-mount/token.json` with mode `0600` (its parent directory is `0700`). To use it, still set `refresh_token` in the config file or `GLOBUS_REFRESH_TOKEN` in the environment. Set `require_data_access_scope = true` (or `GLOBUS_DATA_ACCESS=1`) for mapped collections so the token includes `data_access` alongside `https`.
+Complete the browser login, including the consent screen for the collection's `data_access` scope. The token is saved to `~/.config/globus-fuse-mount/token.json` with mode `0600` (its parent directory is `0700`). To use it, still set `refresh_token` in the config file or `GLOBUS_REFRESH_TOKEN` in the environment. Set `require_data_access_scope = true` (or `GLOBUS_DATA_ACCESS=1`) for mapped collections: the login then requests both the `https` scope and the `data_access` scope as a dependency of the Transfer scope, which is the consent Globus requires for user logins.
 
 ## Mounting and unmounting
 
