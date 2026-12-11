@@ -25,7 +25,7 @@
 
 # Optional override for the collection's HTTPS data interface. When unset,
 # the client discovers it from collection_id via the Transfer API at startup.
-# If set, use the `https_server` reported by Globus and do not append `/data`.
+# If set, use the bare `https_server` reported by Globus, with no trailing path.
 # Environment: GLOBUS_COLLECTION_URL
 # collection_url = "https://collection.example.org"
 

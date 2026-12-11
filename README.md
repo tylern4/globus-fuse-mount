@@ -2,7 +2,7 @@
 
 A cross-platform FUSE filesystem that mounts a [Globus](https://www.globus.org/) collection as a local directory.
 
-Metadata comes from the Globus Transfer API (`GET /operation/endpoint/{id}/stat` and `/ls`, plus `POST .../mkdir`, `POST .../rename`, and `POST /delete`). File bytes are staged in a local cache through the collection's HTTPS data interface (`GET`/`PUT {collection_url}/data/{path}`).
+Metadata comes from the Globus Transfer API (`GET /operation/endpoint/{id}/stat` and `/ls`, plus `POST .../mkdir`, `POST .../rename`, and `POST /delete`). File bytes are staged in a local cache through the collection's HTTPS interface (`GET`/`PUT {collection_url}/{collection-path}`). By default there is no `/data` segment; set `https_data_prefix = true` only for collections that require the legacy `/data/{collection-path}` form.
 
 ## Limitations
 
@@ -36,7 +36,7 @@ Read these before relying on the mount for real work:
 
 1. **Register a client** with Globus Auth (for example through the Globus Developer Portal) and note its client ID and secret.
 2. **Grant the client access to the collection.** The identity/client must have permission on the collection. For a mapped collection, make sure it may request the `data_access` scope needed to read and write file bytes.
-3. **Find the collection UUID** in the Globus web app or with `globus gcs collection list`. That is the only collection value you need in the config: at startup the client reads the collection's endpoint document and uses its `https_server` URL for file data. You can optionally set `collection_url` yourself to override discovery (do not append `/data`).
+3. **Find the collection UUID** in the Globus web app or with `globus gcs collection list`. That is the only collection value you need in the config: at startup the client reads the collection's endpoint document and uses its `https_server` URL for file data. You can optionally set `collection_url` yourself to override discovery; use the bare base URL with no trailing path.
 
 ## Build and install
 
@@ -112,14 +112,14 @@ globus-fuse-mount --config ~/.config/globus-fuse-mount/config.toml mount ~/mnt/g
 fusermount3 -u ~/mnt/globus
 ```
 
-**macOS** (as the logged-in user, without `sudo`):
+**macOS** (as the logged-in user, without `sudo`). FSKit requires the mount point to be directly under `/Volumes`; the directory does not need to exist beforehand:
 
 ```sh
-globus-fuse-mount --config ~/.config/globus-fuse-mount/config.toml mount ~/mnt/globus
-umount ~/mnt/globus
+globus-fuse-mount --config ~/.config/globus-fuse-mount/config.toml mount /Volumes/globus
+umount /Volumes/globus
 ```
 
-The mount point can be given as the positional `MOUNTPOINT` argument or set as `mount_point` in the config.
+The mount point can be given as the positional `MOUNTPOINT` argument or set as `mount_point` in the config. On Linux it may be any empty directory; on macOS it must be directly under `/Volumes`.
 
 ## CLI examples
 
@@ -134,7 +134,7 @@ globus-fuse-mount stat /docs/readme.txt
 # Interactive login (stores a refresh token).
 globus-fuse-mount login
 
-# Mount with an explicit mount point and verbose logging.
+# Mount with an explicit mount point and verbose logging (Linux; on macOS use /Volumes/globus).
 globus-fuse-mount -vv --config config.toml mount /mnt/globus
 
 # Mount with allow_other (Linux also needs user_allow_other in /etc/fuse.conf).
