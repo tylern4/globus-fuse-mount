@@ -454,9 +454,18 @@ fn fetch_token(inner: &TokenProviderInner, group: TokenGroup) -> Result<String, 
     let parsed: serde_json::Value = serde_json::from_str(&body)?;
     let token_response = TokenResponse::from_json(&parsed)
         .ok_or_else(|| RemoteError::Other("token response was not a JSON object".to_string()))?;
+    tracing::debug!(
+        "token response scopes: top={:?}, others={:?}",
+        token_response.scope,
+        token_response.other_tokens.as_ref().map(|tokens| tokens
+            .iter()
+            .map(|token| token.scope.as_deref())
+            .collect::<Vec<_>>())
+    );
     let selected = select_token(&token_response, &scopes).ok_or_else(|| {
         RemoteError::Auth("token response contained no usable access token".into())
     })?;
+    tracing::debug!("selected token scope: {:?}", selected.scope);
     let value = selected
         .access_token
         .clone()
