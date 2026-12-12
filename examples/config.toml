@@ -73,6 +73,11 @@
 # Environment: GLOBUS_METADATA_TTL_SECS
 # metadata_ttl_secs = 30
 
+# In-process cache lifetime for stat/ls results, in seconds. Set to 0 to
+# always query Globus. Mutations invalidate affected entries.
+# Environment: GLOBUS_METADATA_CACHE_TTL_SECS
+# metadata_cache_ttl_secs = 30
+
 # Override these only for a custom or non-standard Globus deployment.
 # Defaults: auth_url = "https://auth.globus.org/v2/oauth2/token"
 #           transfer_url = "https://transfer.api.globus.org/v0.10"

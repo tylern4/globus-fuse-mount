@@ -53,6 +53,9 @@ pub struct Config {
     pub uid: u32,
     pub gid: u32,
     pub metadata_ttl_secs: u64,
+    /// In-process cache lifetime for `stat`/`ls` results, in seconds. `0`
+    /// disables metadata caching.
+    pub metadata_cache_ttl_secs: u64,
     pub auth_url: String,
     pub transfer_url: String,
     /// Redirect URI used by the headless (copy/paste) login flow. Must be
@@ -77,6 +80,7 @@ impl fmt::Debug for Config {
             .field("uid", &self.uid)
             .field("gid", &self.gid)
             .field("metadata_ttl_secs", &self.metadata_ttl_secs)
+            .field("metadata_cache_ttl_secs", &self.metadata_cache_ttl_secs)
             .field("auth_url", &self.auth_url)
             .field("transfer_url", &self.transfer_url)
             .field("login_redirect_uri", &self.login_redirect_uri)
@@ -131,6 +135,7 @@ impl Default for Config {
             uid: current_uid(),
             gid: current_gid(),
             metadata_ttl_secs: 30,
+            metadata_cache_ttl_secs: 30,
             auth_url: DEFAULT_AUTH_URL.to_string(),
             transfer_url: DEFAULT_TRANSFER_URL.to_string(),
             login_redirect_uri: DEFAULT_LOGIN_REDIRECT_URI.to_string(),
@@ -318,6 +323,11 @@ impl Config {
                 .parse()
                 .with_context(|| format!("invalid GLOBUS_METADATA_TTL_SECS: {value}"))?;
         }
+        if let Ok(value) = std::env::var("GLOBUS_METADATA_CACHE_TTL_SECS") {
+            self.metadata_cache_ttl_secs = value
+                .parse()
+                .with_context(|| format!("invalid GLOBUS_METADATA_CACHE_TTL_SECS: {value}"))?;
+        }
         Ok(())
     }
 }
@@ -481,7 +491,7 @@ mod tests {
     // Environment variables are process-global; serialize tests that touch them.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    fn env_keys() -> [&'static str; 17] {
+    fn env_keys() -> [&'static str; 18] {
         [
             "GLOBUS_CLIENT_ID",
             "GLOBUS_CLIENT_SECRET",
@@ -497,6 +507,7 @@ mod tests {
             "GLOBUS_UID",
             "GLOBUS_GID",
             "GLOBUS_METADATA_TTL_SECS",
+            "GLOBUS_METADATA_CACHE_TTL_SECS",
             "GLOBUS_AUTH_URL",
             "GLOBUS_TRANSFER_URL",
             "GLOBUS_LOGIN_REDIRECT_URI",
@@ -537,6 +548,7 @@ mod tests {
         assert_eq!(config.remote_root, "/");
         assert!(!config.https_data_prefix);
         assert_eq!(config.metadata_ttl_secs, 30);
+        assert_eq!(config.metadata_cache_ttl_secs, 30);
         assert_eq!(config.auth_url, DEFAULT_AUTH_URL);
         assert_eq!(config.transfer_url, DEFAULT_TRANSFER_URL);
         assert_eq!(config.login_redirect_uri, DEFAULT_LOGIN_REDIRECT_URI);

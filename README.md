@@ -52,7 +52,7 @@ The binary is written to `target/release/globus-fuse-mount`. Put it on your `PAT
 
 Copy [examples/config.toml](examples/config.toml) to `~/.config/globus-fuse-mount/config.toml`, uncomment the fields you need, and fill in your values. This is the default path on all platforms (`$XDG_CONFIG_HOME/globus-fuse-mount/config.toml` if set) — it is not `~/Library/Application Support` on macOS. Pass another location with `-c/--config <FILE>`. Every field has an environment variable override, and the environment wins over the file. A missing default config file is allowed as long as the environment supplies everything.
 
-Defaults: `remote_root = "/"`, `metadata_ttl_secs = 30`, `allow_other = false`, `require_data_access_scope = false`, `uid`/`gid` are the current process identity, and `cache_dir` is the platform cache directory plus `globus-fuse-mount`. `auth_url` defaults to `https://auth.globus.org/v2/oauth2/token` and `transfer_url` to `https://transfer.api.globus.org/v0.10`. `collection_id`, `mount_point`, and one credential are required. `collection_url` is optional: it is discovered from the collection ID via the Transfer API at startup. `https_data_prefix = false` (the default) means file bytes are fetched from `https://<collection-host>/<collection-path>`, as in the Globus SDK's `GCSDownloader`; set it to `true` only for deployments that require the legacy `/data/<collection-path>` form.
+Defaults: `remote_root = "/"`, `metadata_ttl_secs = 30` (kernel attribute TTL), `metadata_cache_ttl_secs = 30` (in-process `stat`/`ls` cache TTL; `0` disables it), `allow_other = false`, `require_data_access_scope = false`, `uid`/`gid` are the current process identity, and `cache_dir` is the platform cache directory plus `globus-fuse-mount`. `auth_url` defaults to `https://auth.globus.org/v2/oauth2/token` and `transfer_url` to `https://transfer.api.globus.org/v0.10`. `collection_id`, `mount_point`, and one credential are required. `collection_url` is optional: it is discovered from the collection ID via the Transfer API at startup. `https_data_prefix = false` (the default) means file bytes are fetched from `https://<collection-host>/<collection-path>`, as in the Globus SDK's `GCSDownloader`; set it to `true` only for deployments that require the legacy `/data/<collection-path>` form. A plain `ls` issues one Transfer API `ls` request per 1,000 entries; `ls -l` can additionally issue one `stat` per entry. Results are held in the metadata cache for `metadata_cache_ttl_secs` and invalidated by local mutations.
 
 Minimal example using client credentials:
 
@@ -83,7 +83,8 @@ Available fields and their environment overrides:
 | `allow_other` | `GLOBUS_ALLOW_OTHER` |
 | `uid` | `GLOBUS_UID` |
 | `gid` | `GLOBUS_GID` |
-| `metadata_ttl_secs` | `GLOBUS_METADATA_TTL_SECS` |
+| `metadata_ttl_secs` (kernel attribute TTL) | `GLOBUS_METADATA_TTL_SECS` |
+| `metadata_cache_ttl_secs` (0 disables) | `GLOBUS_METADATA_CACHE_TTL_SECS` |
 | `auth_url` | `GLOBUS_AUTH_URL` |
 | `transfer_url` | `GLOBUS_TRANSFER_URL` |
 | `login_redirect_uri` (optional) | `GLOBUS_LOGIN_REDIRECT_URI` |

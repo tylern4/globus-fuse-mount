@@ -8,7 +8,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use fuser::{
     AccessFlags, BsdFileFlags, Config as MountConfig, Errno, FileAttr, FileHandle, FileType,
@@ -20,7 +20,7 @@ use fuser::{
 
 use crate::cache::CacheManager;
 use crate::config::Config;
-use crate::globus::{GlobusRemote, RemoteError, RemoteKind, RemoteMetadata};
+use crate::globus::{GlobusRemote, RemoteEntry, RemoteError, RemoteKind, RemoteMetadata};
 use crate::inode::InodeTable;
 
 /// An open file handle and the path (and flags) it was opened for.
@@ -36,12 +36,102 @@ struct Handles {
     by_id: HashMap<u64, OpenHandle>,
 }
 
+/// Short-lived cache for `stat` and `ls` results. Disabled when TTL is zero.
+#[derive(Debug, Default)]
+struct MetadataCache {
+    ttl: Duration,
+    stats: RwLock<HashMap<String, (Instant, RemoteMetadata)>>,
+    listings: RwLock<HashMap<String, (Instant, Vec<RemoteEntry>)>>,
+}
+
+impl MetadataCache {
+    fn new(ttl_secs: u64) -> Self {
+        Self {
+            ttl: Duration::from_secs(ttl_secs),
+            ..Self::default()
+        }
+    }
+
+    fn fresh(&self, at: Instant) -> bool {
+        !self.ttl.is_zero() && at.elapsed() <= self.ttl
+    }
+
+    fn stat(&self, path: &str) -> Option<RemoteMetadata> {
+        if self.ttl.is_zero() {
+            return None;
+        }
+        self.stats
+            .read()
+            .unwrap()
+            .get(path)
+            .filter(|(at, _)| self.fresh(*at))
+            .map(|(_, value)| value.clone())
+    }
+
+    fn listing(&self, path: &str) -> Option<Vec<RemoteEntry>> {
+        if self.ttl.is_zero() {
+            return None;
+        }
+        self.listings
+            .read()
+            .unwrap()
+            .get(path)
+            .filter(|(at, _)| self.fresh(*at))
+            .map(|(_, value)| value.clone())
+    }
+
+    fn put_stat(&self, path: &str, value: &RemoteMetadata) {
+        if self.ttl.is_zero() {
+            return;
+        }
+        self.stats
+            .write()
+            .unwrap()
+            .insert(path.to_owned(), (Instant::now(), value.clone()));
+    }
+
+    fn put_listing(&self, path: &str, value: &[RemoteEntry]) {
+        if self.ttl.is_zero() {
+            return;
+        }
+        self.listings
+            .write()
+            .unwrap()
+            .insert(path.to_owned(), (Instant::now(), value.to_vec()));
+    }
+
+    fn invalidate(&self, path: &str) {
+        self.stats.write().unwrap().remove(path);
+        self.listings.write().unwrap().remove(path);
+    }
+
+    fn invalidate_prefix(&self, prefix: &str) {
+        self.stats
+            .write()
+            .unwrap()
+            .retain(|path, _| !path.starts_with(prefix));
+        self.listings
+            .write()
+            .unwrap()
+            .retain(|path, _| !path.starts_with(prefix));
+    }
+
+    fn invalidate_parent(&self, path: &str) {
+        let parent = match path.rsplit_once('/') {
+            Some(("", _)) | None => "/",
+            Some((parent, _)) => parent,
+        };
+        self.invalidate(parent);
+    }
+}
+
 /// The FUSE filesystem exposed to the kernel.
 pub struct GlobusFs {
     remote: Arc<dyn GlobusRemote>,
     config: Arc<Config>,
     inodes: InodeTable,
     cache: CacheManager,
+    metadata: MetadataCache,
     handles: RwLock<Handles>,
     // One mutex per path serializes writes against uploads of that path.
     path_locks: RwLock<HashMap<String, Arc<Mutex<()>>>>,
@@ -51,11 +141,13 @@ impl GlobusFs {
     /// Construct a filesystem from a remote implementation and mount configuration.
     pub fn new(remote: Arc<dyn GlobusRemote>, config: Arc<Config>) -> anyhow::Result<Self> {
         let cache = CacheManager::new(config.cache_dir.clone())?;
+        let metadata_ttl = config.metadata_cache_ttl_secs;
         Ok(Self {
             remote,
             config,
             inodes: InodeTable::new(),
             cache,
+            metadata: MetadataCache::new(metadata_ttl),
             handles: RwLock::new(Handles::default()),
             path_locks: RwLock::new(HashMap::new()),
         })
@@ -63,6 +155,29 @@ impl GlobusFs {
 
     fn ttl(&self) -> Duration {
         Duration::from_secs(self.config.metadata_ttl_secs)
+    }
+
+    fn remote_stat(&self, path: &str) -> Result<RemoteMetadata, RemoteError> {
+        if let Some(metadata) = self.metadata.stat(path) {
+            return Ok(metadata);
+        }
+        let metadata = self.remote.stat(path)?;
+        self.metadata.put_stat(path, &metadata);
+        Ok(metadata)
+    }
+
+    fn remote_ls(&self, path: &str) -> Result<Vec<RemoteEntry>, RemoteError> {
+        if let Some(entries) = self.metadata.listing(path) {
+            return Ok(entries);
+        }
+        let entries = self.remote.ls(path)?;
+        self.metadata.put_listing(path, &entries);
+        Ok(entries)
+    }
+
+    fn invalidate_path(&self, path: &str) {
+        self.metadata.invalidate(path);
+        self.metadata.invalidate_parent(path);
     }
 
     fn path_of(&self, ino: INodeNo) -> Result<String, Errno> {
@@ -162,6 +277,7 @@ impl GlobusFs {
             tracing::error!("failed to upload cached file {path}: {err}");
             return Err(err);
         }
+        self.invalidate_path(path);
         Ok(())
     }
 }
@@ -208,7 +324,7 @@ impl Filesystem for GlobusFs {
                 return;
             }
         };
-        match self.remote.stat(&path) {
+        match self.remote_stat(&path) {
             Ok(metadata) => {
                 let mut attr = self.attr_from_metadata(ino, &metadata);
                 // The cached copy is authoritative for size and for timestamps
@@ -242,7 +358,7 @@ impl Filesystem for GlobusFs {
                 return;
             }
         };
-        match self.remote.stat(&path) {
+        match self.remote_stat(&path) {
             Ok(metadata) => {
                 let ino = INodeNo(self.inodes.get_or_insert(&path));
                 let attr = self.attr_from_metadata(ino, &metadata);
@@ -272,7 +388,7 @@ impl Filesystem for GlobusFs {
                 return;
             }
         };
-        let entries = match self.remote.ls(&path) {
+        let entries = match self.remote_ls(&path) {
             Ok(entries) => entries,
             Err(err) => {
                 reply.error(reply_errno(&err));
@@ -533,7 +649,7 @@ impl Filesystem for GlobusFs {
                 return;
             }
         };
-        let remote_meta = match self.remote.stat(&path) {
+        let remote_meta = match self.remote_stat(&path) {
             Ok(metadata) => Some(metadata),
             Err(RemoteError::NotFound(_)) => None,
             Err(err) => {
@@ -566,6 +682,7 @@ impl Filesystem for GlobusFs {
             }
             self.cache.mark_dirty(&path);
         }
+        self.invalidate_path(&path);
         let ino = INodeNo(self.inodes.get_or_insert(&path));
         // Keep the remote mode for an existing file opened with O_CREAT.
         let perm = remote_meta.map_or((mode & 0o7777) as u16, |m| (m.mode & 0o7777) as u16);
@@ -604,7 +721,7 @@ impl Filesystem for GlobusFs {
                 return;
             }
         };
-        match self.remote.stat(&path) {
+        match self.remote_stat(&path) {
             Ok(_) => {
                 reply.error(Errno::EEXIST);
                 return;
@@ -620,6 +737,7 @@ impl Filesystem for GlobusFs {
             return;
         }
         self.cache.mark_dirty(&path);
+        self.invalidate_path(&path);
         let ino = INodeNo(self.inodes.get_or_insert(&path));
         let attr = self.local_attr(ino, &path, FileType::RegularFile, (mode & 0o7777) as u16);
         reply.entry(&self.ttl(), &attr, Generation(0));
@@ -646,6 +764,7 @@ impl Filesystem for GlobusFs {
             reply.error(reply_errno(&err));
             return;
         }
+        self.invalidate_path(&path);
         let ino = INodeNo(self.inodes.get_or_insert(&path));
         let attr = self.local_attr(ino, &path, FileType::Directory, (mode & 0o7777) as u16);
         reply.entry(&self.ttl(), &attr, Generation(0));
@@ -667,6 +786,7 @@ impl Filesystem for GlobusFs {
             tracing::warn!("failed to drop cache for {path}: {err}");
         }
         self.inodes.remove(&path);
+        self.invalidate_path(&path);
         reply.ok();
     }
 
@@ -688,6 +808,7 @@ impl Filesystem for GlobusFs {
             tracing::warn!("failed to drop cache for {path}: {err}");
         }
         self.inodes.remove(&path);
+        self.invalidate_path(&path);
         reply.ok();
     }
 
@@ -739,11 +860,11 @@ impl Filesystem for GlobusFs {
             reply.ok();
             return;
         }
-        if exclusive && self.remote.stat(&to).is_ok() {
+        if exclusive && self.remote_stat(&to).is_ok() {
             reply.error(Errno::EEXIST);
             return;
         }
-        let source_on_remote = match self.remote.stat(&from) {
+        let source_on_remote = match self.remote_stat(&from) {
             Ok(_) => true,
             Err(RemoteError::NotFound(_)) => false,
             Err(err) => {
@@ -788,6 +909,9 @@ impl Filesystem for GlobusFs {
             }
         }
         drop(handles);
+        self.invalidate_path(&from);
+        self.invalidate_path(&to);
+        self.metadata.invalidate_prefix(&format!("{from}/"));
         reply.ok();
     }
 
@@ -891,7 +1015,7 @@ impl Filesystem for GlobusFs {
                 return;
             }
         }
-        let mut attr = match self.remote.stat(&path) {
+        let mut attr = match self.remote_stat(&path) {
             Ok(metadata) => self.attr_from_metadata(ino, &metadata),
             Err(RemoteError::NotFound(_)) if self.cache.is_dirty(&path) => {
                 self.local_attr(ino, &path, FileType::RegularFile, 0o600)
@@ -965,7 +1089,7 @@ impl Filesystem for GlobusFs {
                 return;
             }
         };
-        match self.remote.stat(&path) {
+        match self.remote_stat(&path) {
             Ok(_) => reply.ok(),
             Err(RemoteError::NotFound(_)) if self.cache.is_dirty(&path) => reply.ok(),
             Err(err) => reply.error(reply_errno(&err)),
@@ -980,7 +1104,7 @@ impl Filesystem for GlobusFs {
                 return;
             }
         };
-        match self.remote.stat(&path) {
+        match self.remote_stat(&path) {
             Ok(metadata) if metadata.kind == RemoteKind::Symlink => match metadata.link_target {
                 Some(target) => reply.data(target.as_bytes()),
                 None => reply.error(Errno::ENOSYS),
@@ -1020,6 +1144,43 @@ mod tests {
         assert_eq!(file_type(RemoteKind::File), FileType::RegularFile);
         assert_eq!(file_type(RemoteKind::Directory), FileType::Directory);
         assert_eq!(file_type(RemoteKind::Symlink), FileType::Symlink);
+    }
+
+    #[test]
+    fn metadata_cache_stores_invalidates_and_can_be_disabled() {
+        let cache = MetadataCache::new(60);
+        let metadata = RemoteMetadata {
+            path: "/f".into(),
+            name: "f".into(),
+            kind: RemoteKind::File,
+            size: 7,
+            mtime: SystemTime::UNIX_EPOCH,
+            atime: None,
+            mode: 0o100644,
+            link_target: None,
+        };
+        assert!(cache.stat("/f").is_none());
+        cache.put_stat("/f", &metadata);
+        assert_eq!(cache.stat("/f").unwrap().size, 7);
+
+        let entry = RemoteEntry {
+            name: "f".into(),
+            kind: RemoteKind::File,
+            size: 7,
+            mtime: SystemTime::UNIX_EPOCH,
+            mode: 0o100644,
+        };
+        cache.put_listing("/", &[entry]);
+        assert_eq!(cache.listing("/").unwrap().len(), 1);
+
+        cache.invalidate_parent("/f");
+        assert!(cache.listing("/").is_none());
+        cache.invalidate("/f");
+        assert!(cache.stat("/f").is_none());
+
+        let disabled = MetadataCache::new(0);
+        disabled.put_stat("/f", &metadata);
+        assert!(disabled.stat("/f").is_none());
     }
 
     #[test]
