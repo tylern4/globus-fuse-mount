@@ -8,7 +8,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -20,7 +19,7 @@ use base64::Engine;
 use rand::RngCore;
 use sha2::Digest;
 
-use crate::config::Config;
+use crate::config::{Config, RefreshTokens};
 use crate::globus::RemoteError;
 
 /// Which credentials to use for token acquisition.
@@ -32,7 +31,7 @@ pub enum AuthConfig {
     },
     RefreshToken {
         client_id: String,
-        refresh_token: String,
+        tokens: RefreshTokens,
         token_path: PathBuf,
     },
 }
@@ -49,7 +48,12 @@ impl AuthConfig {
     fn secrets(&self) -> Vec<&str> {
         match self {
             Self::ClientCredentials { client_secret, .. } => vec![client_secret],
-            Self::RefreshToken { refresh_token, .. } => vec![refresh_token],
+            Self::RefreshToken { tokens, .. } => {
+                [tokens.transfer.as_deref(), tokens.collection.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            }
         }
     }
 
@@ -65,7 +69,7 @@ const CREDENTIALS_HINT: &str = "set client_id and client_secret, or run `globus-
      default token file, or set refresh_token / GLOBUS_REFRESH_TOKEN to a token file path";
 
 impl AuthConfig {
-    /// Choose credentials: client id/secret first, otherwise a refresh token
+    /// Choose credentials: client id/secret first, otherwise refresh tokens
     /// read from a file (configured, from the environment, or the default
     /// location written by `globus-fuse-mount login`).
     pub fn from_config(config: &Config) -> Result<Self> {
@@ -79,29 +83,19 @@ impl AuthConfig {
                 client_secret: secret.to_string(),
             });
         }
-        let (refresh_token, token_path) = resolve_refresh_token(config)?;
+        let (tokens, token_path) = resolve_refresh_tokens(config)?;
         Ok(Self::RefreshToken {
             client_id: config.client_id.clone(),
-            refresh_token,
+            tokens,
             token_path,
         })
     }
 }
 
-fn read_token_file(path: &Path) -> Result<String> {
-    let contents = fs::read_to_string(path)
-        .with_context(|| format!("reading refresh token file {}", path.display()))?;
-    let token = contents.trim().to_string();
-    if token.is_empty() {
-        bail!("refresh token file {} is empty", path.display());
-    }
-    Ok(token)
-}
-
-/// Resolve the refresh token source in priority order:
-/// `GLOBUS_REFRESH_TOKEN`, the config's `refresh_token`, then the default token
-/// file. Both configured values are file paths, never token strings.
-fn resolve_refresh_token(config: &Config) -> Result<(String, PathBuf)> {
+/// Resolve the refresh token file in priority order: `GLOBUS_REFRESH_TOKEN`,
+/// the config's `refresh_token`, then the default token file. Both configured
+/// values are file paths, never token strings.
+fn resolve_refresh_tokens(config: &Config) -> Result<(RefreshTokens, PathBuf)> {
     let configured = std::env::var("GLOBUS_REFRESH_TOKEN")
         .ok()
         .filter(|value| !value.trim().is_empty())
@@ -112,27 +106,31 @@ fn resolve_refresh_token(config: &Config) -> Result<(String, PathBuf)> {
                 .filter(|value| !value.trim().is_empty())
         });
 
-    if let Some(value) = configured {
-        let path = Config::expand_home(&value);
-        if !path.is_file() {
-            bail!(
-                "refresh token file not found: {}. {}",
-                path.display(),
-                CREDENTIALS_HINT
-            );
+    let path = match configured {
+        Some(value) => {
+            let path = Config::expand_home(&value);
+            if !path.is_file() {
+                bail!(
+                    "refresh token file not found: {}. {}",
+                    path.display(),
+                    CREDENTIALS_HINT
+                );
+            }
+            path
         }
-        return Ok((read_token_file(&path)?, path));
-    }
-
-    let default = Config::token_cache_path()?;
-    if !default.is_file() {
-        bail!(
-            "no refresh token file at {}; {}",
-            default.display(),
-            CREDENTIALS_HINT
-        );
-    }
-    Ok((read_token_file(&default)?, default))
+        None => {
+            let default = Config::token_cache_path()?;
+            if !default.is_file() {
+                bail!(
+                    "no refresh token file at {}; {}",
+                    default.display(),
+                    CREDENTIALS_HINT
+                );
+            }
+            default
+        }
+    };
+    Ok((crate::config::read_refresh_tokens(&path)?, path))
 }
 
 #[derive(Debug, Clone)]
@@ -240,8 +238,8 @@ struct TokenProviderInner {
     transfer_scope: String,
     data_scopes: Vec<String>,
     cache: Mutex<TokenCache>,
-    /// Current refresh token; updated when Globus rotates it.
-    refresh_token: Mutex<String>,
+    /// Current refresh tokens; updated when Globus rotates them.
+    refresh_tokens: Mutex<RefreshTokens>,
     /// Serializes refreshes and the token-file update.
     refresh_lock: Mutex<()>,
 }
@@ -276,9 +274,9 @@ impl TokenProvider {
                     bail!("client_secret is required for client_credentials authentication");
                 }
             }
-            AuthConfig::RefreshToken { refresh_token, .. } => {
-                if refresh_token.trim().is_empty() {
-                    bail!("refresh_token is required for refresh_token authentication");
+            AuthConfig::RefreshToken { tokens, .. } => {
+                if tokens.is_empty() {
+                    bail!("refresh tokens are required for refresh_token authentication");
                 }
             }
         }
@@ -287,8 +285,8 @@ impl TokenProvider {
             .build()
             .context("building Globus Auth HTTP client")?;
         let initial_refresh = match &auth {
-            AuthConfig::RefreshToken { refresh_token, .. } => refresh_token.clone(),
-            AuthConfig::ClientCredentials { .. } => String::new(),
+            AuthConfig::RefreshToken { tokens, .. } => tokens.clone(),
+            AuthConfig::ClientCredentials { .. } => RefreshTokens::default(),
         };
         let inner = Arc::new(TokenProviderInner {
             auth,
@@ -297,7 +295,7 @@ impl TokenProvider {
             transfer_scope: config.transfer_scope(),
             data_scopes: config.data_scopes(),
             cache: Mutex::new(TokenCache::default()),
-            refresh_token: Mutex::new(initial_refresh),
+            refresh_tokens: Mutex::new(initial_refresh),
             refresh_lock: Mutex::new(()),
         });
         if inner.auth.token_path().is_some() {
@@ -352,9 +350,11 @@ fn auth_secrets(inner: &TokenProviderInner) -> Vec<String> {
         .into_iter()
         .map(str::to_string)
         .collect();
-    let current = inner.refresh_token.lock().unwrap().clone();
-    if !current.is_empty() && !secrets.iter().any(|value| value == &current) {
-        secrets.push(current);
+    let current = inner.refresh_tokens.lock().unwrap().clone();
+    for token in [current.transfer, current.collection].into_iter().flatten() {
+        if !secrets.iter().any(|value| value == &token) {
+            secrets.push(token);
+        }
     }
     secrets
 }
@@ -428,7 +428,20 @@ fn fetch_token(inner: &TokenProviderInner, group: TokenGroup) -> Result<String, 
             Some((client_id.clone(), Some(client_secret.clone())))
         }
         AuthConfig::RefreshToken { client_id, .. } => {
-            let refresh_token = inner.refresh_token.lock().unwrap().clone();
+            let tokens = inner.refresh_tokens.lock().unwrap();
+            let refresh_token = match group {
+                TokenGroup::Transfer => tokens.transfer.as_deref(),
+                TokenGroup::Https => tokens.collection.as_deref(),
+            }
+            .ok_or_else(|| {
+                RemoteError::Auth(
+                    "refresh token file is missing a token for this service; run \
+                     `globus-fuse-mount login` again"
+                        .into(),
+                )
+            })?
+            .to_string();
+            drop(tokens);
             form.insert("client_id".to_string(), client_id.clone());
             form.insert("refresh_token".to_string(), refresh_token);
             form.insert("grant_type".to_string(), "refresh_token".to_string());
@@ -477,17 +490,21 @@ fn fetch_token(inner: &TokenProviderInner, group: TokenGroup) -> Result<String, 
     // Globus may rotate the refresh token. Persist it before using the new
     // access token so a restart never tries to reuse an invalidated token.
     if let Some(new_refresh) = selected.refresh_token.as_deref().filter(|t| !t.is_empty()) {
-        let mut current = inner.refresh_token.lock().unwrap();
-        if new_refresh != *current {
+        let mut current = inner.refresh_tokens.lock().unwrap();
+        let slot = match group {
+            TokenGroup::Transfer => &mut current.transfer,
+            TokenGroup::Https => &mut current.collection,
+        };
+        if slot.as_deref() != Some(new_refresh) {
+            *slot = Some(new_refresh.to_string());
             if let Some(path) = inner.auth.token_path() {
-                crate::config::write_refresh_token(path, new_refresh).map_err(|err| {
+                crate::config::write_refresh_tokens(path, &current).map_err(|err| {
                     RemoteError::Other(format!(
                         "failed to persist rotated refresh token to {}: {err}",
                         path.display()
                     ))
                 })?;
             }
-            *current = new_refresh.to_string();
         }
     }
 
@@ -597,13 +614,13 @@ fn authorize_url(token_url: &str) -> Result<url::Url> {
 /// The browser is opened at the Globus Auth consent page. A temporary
 /// `127.0.0.1` listener receives the callback; the client validates `state`,
 /// exchanges the code (with the PKCE verifier) for tokens, and returns the
-/// refresh token so it can be stored with [`crate::config::save_refresh_token`].
+/// refresh tokens so they can be stored with [`crate::config::save_refresh_tokens`].
 ///
 /// In headless mode the URL is printed and the user pastes the authorization
 /// code; `config.login_redirect_uri` must be registered for the client. In
 /// local mode an ephemeral loopback redirect is used instead, which native
 /// apps are allowed by RFC 8252.
-pub fn interactive_login(config: &Config, headless: bool) -> Result<String> {
+pub fn interactive_login(config: &Config, headless: bool) -> Result<RefreshTokens> {
     if config.client_id.trim().is_empty() {
         bail!("client_id is required for interactive login");
     }
@@ -755,12 +772,29 @@ fn read_request_head(stream: &mut std::net::TcpStream) -> Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+fn find_refresh_token(
+    response: &TokenResponse,
+    predicate: impl Fn(&TokenResponse) -> bool,
+) -> Option<String> {
+    response
+        .all()
+        .into_iter()
+        .find(|token| {
+            token
+                .refresh_token
+                .as_deref()
+                .is_some_and(|value| !value.is_empty())
+                && predicate(token)
+        })
+        .and_then(|token| token.refresh_token.clone())
+}
+
 fn exchange_code(
     config: &Config,
     code: &str,
     redirect_uri: &str,
     verifier: &str,
-) -> Result<String> {
+) -> Result<RefreshTokens> {
     let http = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()?;
@@ -792,29 +826,24 @@ fn exchange_code(
     let response = TokenResponse::from_json(&parsed)
         .ok_or_else(|| anyhow!("token response was not a JSON object"))?;
     let data_scopes = config.data_scopes();
-    let refresh = response
-        .all()
-        .into_iter()
-        .find(|token| {
-            token
-                .refresh_token
-                .as_deref()
-                .is_some_and(|t| !t.is_empty())
-                && data_scopes
-                    .iter()
-                    .any(|scope| token.matches_scopes(std::slice::from_ref(scope)))
-        })
-        .or_else(|| {
-            response.all().into_iter().find(|token| {
-                token
-                    .refresh_token
-                    .as_deref()
-                    .is_some_and(|t| !t.is_empty())
-            })
-        })
-        .and_then(|token| token.refresh_token.clone())
-        .context("token response did not contain a refresh token")?;
-    Ok(refresh)
+    let transfer = find_refresh_token(&response, |token| {
+        token
+            .scope
+            .as_deref()
+            .is_some_and(|scope| scope.contains("transfer.api.globus.org"))
+    });
+    let collection = find_refresh_token(&response, |token| {
+        data_scopes
+            .iter()
+            .any(|scope| token.matches_scopes(std::slice::from_ref(scope)))
+    });
+    if transfer.is_none() && collection.is_none() {
+        bail!("token response did not contain any refresh tokens");
+    }
+    Ok(RefreshTokens {
+        transfer,
+        collection,
+    })
 }
 
 #[cfg(test)]
@@ -843,7 +872,14 @@ mod tests {
         ));
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("token.json");
-        fs::write(&path, "refresh\n").unwrap();
+        crate::config::write_refresh_tokens(
+            &path,
+            &RefreshTokens {
+                collection: Some("refresh".into()),
+                ..RefreshTokens::default()
+            },
+        )
+        .unwrap();
         let refresh_only = Config {
             client_secret: None,
             refresh_token: Some(path.to_string_lossy().into_owned()),
@@ -967,7 +1003,14 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("token.json");
-        fs::write(&path, "old-refresh\n").unwrap();
+        crate::config::write_refresh_tokens(
+            &path,
+            &RefreshTokens {
+                collection: Some("old-refresh".into()),
+                ..RefreshTokens::default()
+            },
+        )
+        .unwrap();
         let config = Config {
             client_id: "client".into(),
             client_secret: None,
@@ -979,7 +1022,8 @@ mod tests {
         let provider = TokenProvider::new(&config).unwrap();
         assert_eq!(provider.https_token().unwrap(), "new-access");
         server.join().unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap().trim(), "new-refresh");
+        let saved = crate::config::read_refresh_tokens(&path).unwrap();
+        assert_eq!(saved.collection.as_deref(), Some("new-refresh"));
     }
 
     #[test]

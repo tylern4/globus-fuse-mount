@@ -80,8 +80,8 @@ fn main() -> Result<()> {
             let headless = no_local_server || ssh_session;
             let refresh_token = auth::interactive_login(&cfg, headless)
                 .context("interactive Globus login failed")?;
-            let path = config::save_refresh_token(&refresh_token)
-                .context("failed to persist refresh token")?;
+            let path = config::save_refresh_tokens(&refresh_token)
+                .context("failed to persist refresh tokens")?;
             println!("Refresh token saved to {}", path.display());
             println!(
                 "The default path above is used automatically. To use another location, set refresh_token in the config file (or GLOBUS_REFRESH_TOKEN) to that file's path."

@@ -655,6 +655,10 @@ fn parse_globus_time(value: Option<&str>) -> SystemTime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Stub servers bind ephemeral ports and read from threads; serialize
+    // these tests so a busy CI runner cannot introduce timing flakes.
+    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::path::PathBuf;
@@ -719,6 +723,9 @@ mod tests {
                                     }
                                     Err(_) => break,
                                 }
+                            }
+                            if buffer.is_empty() || !buffer.windows(4).any(|w| w == b"\r\n\r\n") {
+                                continue;
                             }
                             let request = String::from_utf8_lossy(&buffer).into_owned();
                             thread_requests.lock().unwrap().push(request.clone());
@@ -788,6 +795,7 @@ mod tests {
 
     #[test]
     fn discovers_collection_url_from_endpoint_document() {
+        let _test_guard = TEST_LOCK.lock().unwrap();
         let stub = StubServer::start(|request| {
             if let Some(response) = token_handler(request) {
                 return response;
@@ -819,6 +827,7 @@ mod tests {
 
     #[test]
     fn stat_parses_metadata_and_caches_token() {
+        let _test_guard = TEST_LOCK.lock().unwrap();
         let stub = StubServer::start(|request| {
             if let Some(response) = token_handler(request) {
                 return response;
@@ -867,6 +876,7 @@ mod tests {
 
     #[test]
     fn errors_are_mapped_with_request_id() {
+        let _test_guard = TEST_LOCK.lock().unwrap();
         let stub = StubServer::start(|request| {
             if let Some(response) = token_handler(request) {
                 return response;
@@ -888,6 +898,7 @@ mod tests {
 
     #[test]
     fn ls_paginates_and_skips_dot_entries() {
+        let _test_guard = TEST_LOCK.lock().unwrap();
         let stub = StubServer::start(|request| {
             if let Some(response) = token_handler(request) {
                 return response;
@@ -936,11 +947,15 @@ mod tests {
 
     #[test]
     fn download_is_atomic_and_uses_https_token() {
+        let _test_guard = TEST_LOCK.lock().unwrap();
         let stub = StubServer::start(|request| {
             if let Some(response) = token_handler(request) {
                 return response;
             }
-            assert!(request.starts_with("GET /data/base/file.txt"));
+            assert!(
+                request.starts_with("GET /data/base/file.txt"),
+                "request was {request:?}"
+            );
             assert!(
                 request
                     .to_ascii_lowercase()
@@ -959,6 +974,7 @@ mod tests {
 
     #[test]
     fn upload_streams_to_https_endpoint() {
+        let _test_guard = TEST_LOCK.lock().unwrap();
         let stub = StubServer::start(|request| {
             if let Some(response) = token_handler(request) {
                 return response;
@@ -982,6 +998,7 @@ mod tests {
 
     #[test]
     fn unauthorized_response_retries_with_fresh_tokens() {
+        let _test_guard = TEST_LOCK.lock().unwrap();
         let stat_calls = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&stat_calls);
         let stub = StubServer::start(move |request| {
@@ -1023,6 +1040,7 @@ mod tests {
 
     #[test]
     fn mkdir_rename_and_remove_use_globus_resources() {
+        let _test_guard = TEST_LOCK.lock().unwrap();
         let stub = StubServer::start(|request| {
             if let Some(response) = token_handler(request) {
                 return response;
@@ -1074,6 +1092,7 @@ mod tests {
 
     #[test]
     fn timestamps_and_modes_parse() {
+        let _test_guard = TEST_LOCK.lock().unwrap();
         let document: FileDocument = serde_json::from_str(
             r#"{"type":"file", "permissions":"0600", "last_modified":"1970-01-01T00:00:01Z"}"#,
         )

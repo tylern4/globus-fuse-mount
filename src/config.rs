@@ -13,7 +13,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Default Globus Auth token endpoint.
 pub const DEFAULT_AUTH_URL: &str = "https://auth.globus.org/v2/oauth2/token";
@@ -387,14 +387,41 @@ pub fn default_config_path() -> Result<PathBuf> {
         .join("config.toml"))
 }
 
-/// Persist a refresh token for non-interactive use. The file is created with
-/// mode `0600` and its parent directory with mode `0700` on Unix.
-/// Atomically write a refresh token to `path`, creating a private parent
-/// directory and a `0600` file on Unix.
-pub fn write_refresh_token(path: &Path, token: &str) -> Result<()> {
-    if token.trim().is_empty() {
-        bail!("refusing to save an empty refresh token");
+/// Refresh tokens returned by Globus Auth. Transfer and collection data
+/// access are separate resource servers and therefore get separate tokens.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefreshTokens {
+    pub transfer: Option<String>,
+    pub collection: Option<String>,
+}
+
+impl RefreshTokens {
+    pub fn is_empty(&self) -> bool {
+        self.transfer.is_none() && self.collection.is_none()
     }
+}
+
+/// Read refresh tokens from `path`.
+pub fn read_refresh_tokens(path: &Path) -> Result<RefreshTokens> {
+    let text = fs::read_to_string(path)
+        .with_context(|| format!("reading refresh token file {}", path.display()))?;
+    let tokens: RefreshTokens = serde_json::from_str(&text).with_context(|| {
+        format!(
+            "refresh token file {} is not valid; run `globus-fuse-mount login` again",
+            path.display()
+        )
+    })?;
+    if tokens.is_empty() {
+        bail!("refresh token file {} contains no tokens", path.display());
+    }
+    Ok(tokens)
+}
+
+/// Atomically write refresh tokens to `path`, creating a private parent
+/// directory and a `0600` file on Unix.
+pub fn write_refresh_tokens(path: &Path, tokens: &RefreshTokens) -> Result<()> {
+    let mut contents = serde_json::to_string_pretty(tokens).context("encoding refresh tokens")?;
+    contents.push('\n');
     let parent = path
         .parent()
         .context("token cache path has no parent directory")?;
@@ -421,8 +448,7 @@ pub fn write_refresh_token(path: &Path, token: &str) -> Result<()> {
         .open(&temp)
         .with_context(|| format!("opening {}", temp.display()))?;
     let result = file
-        .write_all(token.trim().as_bytes())
-        .and_then(|_| file.write_all(b"\n"))
+        .write_all(contents.as_bytes())
         .and_then(|_| file.flush());
     drop(file);
     if let Err(err) = result {
@@ -440,10 +466,10 @@ pub fn write_refresh_token(path: &Path, token: &str) -> Result<()> {
     Ok(())
 }
 
-/// Save a refresh token to the default location used by [`Config`].
-pub fn save_refresh_token(token: &str) -> Result<PathBuf> {
+/// Save refresh tokens to the default location used by [`Config`].
+pub fn save_refresh_tokens(tokens: &RefreshTokens) -> Result<PathBuf> {
     let path = Config::token_cache_path()?;
-    write_refresh_token(&path, token)?;
+    write_refresh_tokens(&path, tokens)?;
     Ok(path)
 }
 
