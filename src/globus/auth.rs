@@ -432,6 +432,9 @@ fn fetch_token(inner: &TokenProviderInner, group: TokenGroup) -> Result<String, 
             form.insert("client_id".to_string(), client_id.clone());
             form.insert("refresh_token".to_string(), refresh_token);
             form.insert("grant_type".to_string(), "refresh_token".to_string());
+            // Globus Auth's refresh grant uses the scopes bound to the refresh
+            // token; sending `scope` here returns `invalid_scope`.
+            form.remove("scope");
             None
         }
     };
@@ -939,6 +942,11 @@ mod tests {
             let (mut stream, _) = listener.accept().unwrap();
             let mut buffer = [0u8; 4096];
             let _ = stream.read(&mut buffer).unwrap();
+            let request = String::from_utf8_lossy(&buffer).into_owned();
+            assert!(
+                !request.contains("scope="),
+                "refresh grant must not send a scope parameter: {request}"
+            );
             let body = r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600,"token_type":"bearer"}"#;
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
