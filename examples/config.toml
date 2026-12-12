@@ -63,6 +63,10 @@
 # Environment: GLOBUS_ALLOW_OTHER
 # allow_other = false
 
+# Globus Transfer task completion emails (delete tasks). Off by default.
+# Environment: GLOBUS_TASK_NOTIFICATIONS
+# task_notifications = false
+
 # POSIX uid/gid reported for files. Omit to use the current process identity.
 # Environment: GLOBUS_UID, GLOBUS_GID
 # uid = 1000

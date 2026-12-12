@@ -359,6 +359,8 @@ impl GlobusRemote for GlobusClient {
                 "path": self.full_path(path),
             }],
             "recursive": recursive,
+            "notify_on_succeeded": self.config.task_notifications,
+            "notify_on_failed": self.config.task_notifications,
         });
         let submitted = self.send_with_auth(TokenKind::Transfer, |token| {
             Ok(self
@@ -1055,6 +1057,8 @@ mod tests {
                 assert!(request.contains("\"submission_id\":\"sub-1\""));
                 assert!(request.contains("\"path\":\"/base/old\""));
                 assert!(request.contains("\"recursive\":true"));
+                assert!(request.contains("\"notify_on_succeeded\":false"));
+                assert!(request.contains("\"notify_on_failed\":false"));
                 return (
                     202,
                     json!({"DATA_TYPE": "delete_result", "task_id": "task-1"}).to_string(),

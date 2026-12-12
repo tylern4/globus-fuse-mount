@@ -50,6 +50,8 @@ pub struct Config {
     /// `https` for programmatic HTTPS access.
     pub require_data_access_scope: bool,
     pub allow_other: bool,
+    /// Allow Globus Transfer task completion emails. Off by default.
+    pub task_notifications: bool,
     pub uid: u32,
     pub gid: u32,
     pub metadata_ttl_secs: u64,
@@ -77,6 +79,7 @@ impl fmt::Debug for Config {
             .field("cache_dir", &self.cache_dir)
             .field("require_data_access_scope", &self.require_data_access_scope)
             .field("allow_other", &self.allow_other)
+            .field("task_notifications", &self.task_notifications)
             .field("uid", &self.uid)
             .field("gid", &self.gid)
             .field("metadata_ttl_secs", &self.metadata_ttl_secs)
@@ -132,6 +135,7 @@ impl Default for Config {
             cache_dir,
             require_data_access_scope: false,
             allow_other: false,
+            task_notifications: false,
             uid: current_uid(),
             gid: current_gid(),
             metadata_ttl_secs: 30,
@@ -307,6 +311,9 @@ impl Config {
         }
         if let Ok(value) = std::env::var("GLOBUS_ALLOW_OTHER") {
             self.allow_other = parse_bool(&value, "GLOBUS_ALLOW_OTHER")?;
+        }
+        if let Ok(value) = std::env::var("GLOBUS_TASK_NOTIFICATIONS") {
+            self.task_notifications = parse_bool(&value, "GLOBUS_TASK_NOTIFICATIONS")?;
         }
         if let Ok(value) = std::env::var("GLOBUS_UID") {
             self.uid = value
@@ -491,7 +498,7 @@ mod tests {
     // Environment variables are process-global; serialize tests that touch them.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    fn env_keys() -> [&'static str; 18] {
+    fn env_keys() -> [&'static str; 19] {
         [
             "GLOBUS_CLIENT_ID",
             "GLOBUS_CLIENT_SECRET",
@@ -504,6 +511,7 @@ mod tests {
             "GLOBUS_DATA_ACCESS",
             "GLOBUS_HTTPS_DATA_PREFIX",
             "GLOBUS_ALLOW_OTHER",
+            "GLOBUS_TASK_NOTIFICATIONS",
             "GLOBUS_UID",
             "GLOBUS_GID",
             "GLOBUS_METADATA_TTL_SECS",
@@ -547,6 +555,7 @@ mod tests {
         .unwrap();
         assert_eq!(config.remote_root, "/");
         assert!(!config.https_data_prefix);
+        assert!(!config.task_notifications);
         assert_eq!(config.metadata_ttl_secs, 30);
         assert_eq!(config.metadata_cache_ttl_secs, 30);
         assert_eq!(config.auth_url, DEFAULT_AUTH_URL);
