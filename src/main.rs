@@ -144,6 +144,9 @@ fn main() -> Result<()> {
             if allow_other {
                 cfg.allow_other = true;
             }
+            if cfg.mount_point.as_os_str().is_empty() {
+                bail!("mount_point is required: pass MOUNTPOINT or set mount_point in the config");
+            }
             cfg.validate()?;
             let remote = GlobusClient::new(&cfg)?;
             check(&remote, &cfg)?;

@@ -192,9 +192,6 @@ impl Config {
                 bail!("collection_url must be the collection base URL without /data or a path");
             }
         }
-        if self.mount_point.as_os_str().is_empty() {
-            bail!("mount_point is required");
-        }
         let has_secret = self
             .client_secret
             .as_deref()
@@ -613,6 +610,12 @@ mod tests {
         assert!(config.validate().is_err(), "/data suffix is not a base URL");
         config.collection_url = "https://example.org".into();
         assert!(config.validate().is_ok());
+        // Non-mount commands do not need a mount_point.
+        let no_mount_point = Config {
+            mount_point: PathBuf::new(),
+            ..config.clone()
+        };
+        assert!(no_mount_point.validate().is_ok());
     }
 
     #[test]
