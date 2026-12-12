@@ -21,6 +21,8 @@ pub const DEFAULT_AUTH_URL: &str = "https://auth.globus.org/v2/oauth2/token";
 pub const DEFAULT_TRANSFER_URL: &str = "https://transfer.api.globus.org/v0.10";
 /// Scope for the Globus Transfer API.
 pub const TRANSFER_SCOPE: &str = "urn:globus:auth:scope:transfer.api.globus.org:all";
+/// Default redirect URI for headless native-app logins.
+pub const DEFAULT_LOGIN_REDIRECT_URI: &str = "https://auth.globus.org/v2/web/auth-code";
 
 /// Runtime configuration of the filesystem.
 #[derive(Clone, Deserialize)]
@@ -53,6 +55,9 @@ pub struct Config {
     pub metadata_ttl_secs: u64,
     pub auth_url: String,
     pub transfer_url: String,
+    /// Redirect URI used by the headless (copy/paste) login flow. Must be
+    /// registered for the Globus Auth client.
+    pub login_redirect_uri: String,
 }
 
 impl fmt::Debug for Config {
@@ -74,6 +79,7 @@ impl fmt::Debug for Config {
             .field("metadata_ttl_secs", &self.metadata_ttl_secs)
             .field("auth_url", &self.auth_url)
             .field("transfer_url", &self.transfer_url)
+            .field("login_redirect_uri", &self.login_redirect_uri)
             .finish()
     }
 }
@@ -127,6 +133,7 @@ impl Default for Config {
             metadata_ttl_secs: 30,
             auth_url: DEFAULT_AUTH_URL.to_string(),
             transfer_url: DEFAULT_TRANSFER_URL.to_string(),
+            login_redirect_uri: DEFAULT_LOGIN_REDIRECT_URI.to_string(),
         }
     }
 }
@@ -282,6 +289,7 @@ impl Config {
         str_var!(remote_root, "GLOBUS_REMOTE_ROOT");
         str_var!(auth_url, "GLOBUS_AUTH_URL");
         str_var!(transfer_url, "GLOBUS_TRANSFER_URL");
+        str_var!(login_redirect_uri, "GLOBUS_LOGIN_REDIRECT_URI");
 
         if let Ok(value) = std::env::var("GLOBUS_MOUNT_POINT") {
             self.mount_point = PathBuf::from(value);
@@ -450,7 +458,7 @@ mod tests {
     // Environment variables are process-global; serialize tests that touch them.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    fn env_keys() -> [&'static str; 16] {
+    fn env_keys() -> [&'static str; 17] {
         [
             "GLOBUS_CLIENT_ID",
             "GLOBUS_CLIENT_SECRET",
@@ -468,6 +476,7 @@ mod tests {
             "GLOBUS_METADATA_TTL_SECS",
             "GLOBUS_AUTH_URL",
             "GLOBUS_TRANSFER_URL",
+            "GLOBUS_LOGIN_REDIRECT_URI",
         ]
     }
 
@@ -507,6 +516,7 @@ mod tests {
         assert_eq!(config.metadata_ttl_secs, 30);
         assert_eq!(config.auth_url, DEFAULT_AUTH_URL);
         assert_eq!(config.transfer_url, DEFAULT_TRANSFER_URL);
+        assert_eq!(config.login_redirect_uri, DEFAULT_LOGIN_REDIRECT_URI);
         assert_eq!(config.transfer_scope(), TRANSFER_SCOPE);
         assert_eq!(
             config.data_scopes(),

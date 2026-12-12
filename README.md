@@ -86,6 +86,7 @@ Available fields and their environment overrides:
 | `metadata_ttl_secs` | `GLOBUS_METADATA_TTL_SECS` |
 | `auth_url` | `GLOBUS_AUTH_URL` |
 | `transfer_url` | `GLOBUS_TRANSFER_URL` |
+| `login_redirect_uri` (optional) | `GLOBUS_LOGIN_REDIRECT_URI` |
 
 ## Authentication
 
@@ -99,11 +100,13 @@ Two flows are supported. Pick one.
 globus-fuse-mount login --config /path/to/config.toml
 ```
 
-Complete the browser login, including the consent screen for the collection's `data_access` scope. The token is saved to `~/.config/globus-fuse-mount/token.json` with mode `0600` (its parent directory is `0700`). That default path is used automatically when no client secret is configured. To use another file, set `refresh_token` in the config or `GLOBUS_REFRESH_TOKEN` to the **file path** (not the token string). While mounted, the client refreshes access tokens before they expire and writes any rotated refresh token back to that file. Set `require_data_access_scope = true` (or `GLOBUS_DATA_ACCESS=1`) for mapped collections: the login then requests both the `https` scope and the `data_access` scope as a dependency of the Transfer scope, which is the consent Globus requires for user logins.
+On a local machine this opens the browser and waits for a loopback redirect. Over SSH, headless mode is selected automatically (or force it with `--no-local-server`): the CLI prints an authorization URL, you open it in a browser on your own machine, and paste the authorization code back into the terminal. The redirect URI defaults to `https://auth.globus.org/v2/web/auth-code`; set `login_redirect_uri` / `GLOBUS_LOGIN_REDIRECT_URI` if your client registered a different one.
+
+Complete the login, including the consent screen for the collection's `data_access` scope. The refresh token is saved to `~/.config/globus-fuse-mount/token.json` with mode `0600` (its parent directory is `0700`). That default path is used automatically when no client secret is configured. To use another file, set `refresh_token` in the config or `GLOBUS_REFRESH_TOKEN` to the **file path** (not the token string). While mounted, the client refreshes access tokens before they expire and writes any rotated refresh token back to that file. Set `require_data_access_scope = true` (or `GLOBUS_DATA_ACCESS=1`) for mapped collections: the login then requests both the `https` scope and the `data_access` scope as a dependency of the Transfer scope, which is the consent Globus requires for user logins.
 
 ## Mounting and unmounting
 
-The CLI is `globus-fuse-mount [OPTIONS] <COMMAND>`. Global options are `-c, --config <FILE>` and `-v, --verbose` (repeatable). Commands are `mount [MOUNTPOINT] [--allow-other]`, `ls <PATH>`, `stat <PATH>`, `check`, and `login`.
+The CLI is `globus-fuse-mount [OPTIONS] <COMMAND>`. Global options are `-c, --config <FILE>` and `-v, --verbose` (repeatable). Commands are `mount [MOUNTPOINT] [--allow-other]`, `ls <PATH>`, `stat <PATH>`, `check`, and `login [--no-local-server]`.
 
 **Linux:**
 
@@ -131,8 +134,9 @@ globus-fuse-mount check --config ~/.config/globus-fuse-mount/config.toml
 globus-fuse-mount ls /docs
 globus-fuse-mount stat /docs/readme.txt
 
-# Interactive login (stores a refresh token).
+# Interactive login (stores a refresh token); headless over SSH.
 globus-fuse-mount login
+globus-fuse-mount login --no-local-server
 
 # Mount with an explicit mount point and verbose logging (Linux; on macOS use /Volumes/globus).
 globus-fuse-mount -vv --config config.toml mount /mnt/globus

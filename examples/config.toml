@@ -79,3 +79,8 @@
 # Environment: GLOBUS_AUTH_URL, GLOBUS_TRANSFER_URL
 # auth_url = "https://auth.globus.org/v2/oauth2/token"
 # transfer_url = "https://transfer.api.globus.org/v0.10"
+
+# Redirect URI used by headless (`login --no-local-server`) logins. Must be
+# registered for your Globus Auth client.
+# Environment: GLOBUS_LOGIN_REDIRECT_URI
+# login_redirect_uri = "https://auth.globus.org/v2/web/auth-code"

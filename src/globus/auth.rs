@@ -587,10 +587,11 @@ fn authorize_url(token_url: &str) -> Result<url::Url> {
 /// exchanges the code (with the PKCE verifier) for tokens, and returns the
 /// refresh token so it can be stored with [`crate::config::save_refresh_token`].
 ///
-/// Note: the chosen loopback port is ephemeral. The registered Globus client
-/// must permit a redirect URI of the form `http://127.0.0.1:<port>/callback`
-/// (as allowed for native apps by RFC 8252).
-pub fn interactive_login(config: &Config) -> Result<String> {
+/// In headless mode the URL is printed and the user pastes the authorization
+/// code; `config.login_redirect_uri` must be registered for the client. In
+/// local mode an ephemeral loopback redirect is used instead, which native
+/// apps are allowed by RFC 8252.
+pub fn interactive_login(config: &Config, headless: bool) -> Result<String> {
     if config.client_id.trim().is_empty() {
         bail!("client_id is required for interactive login");
     }
@@ -599,12 +600,19 @@ pub fn interactive_login(config: &Config) -> Result<String> {
         .encode(sha2::Sha256::digest(verifier.as_bytes()));
     let state = random_urlsafe(STATE_BYTES);
 
-    let listener =
-        TcpListener::bind("127.0.0.1:0").context("binding loopback callback listener")?;
-    listener
-        .set_nonblocking(true)
-        .context("setting callback listener non-blocking")?;
-    let redirect_uri = format!("http://{}/callback", listener.local_addr()?);
+    // A headless session cannot receive a loopback redirect, so use the
+    // registered native-app auth-code page and ask the user to paste the code.
+    let (listener, redirect_uri) = if headless {
+        (None, config.login_redirect_uri.clone())
+    } else {
+        let listener =
+            TcpListener::bind("127.0.0.1:0").context("binding loopback callback listener")?;
+        listener
+            .set_nonblocking(true)
+            .context("setting callback listener non-blocking")?;
+        let redirect_uri = format!("http://{}/callback", listener.local_addr()?);
+        (Some(listener), redirect_uri)
+    };
 
     let mut authorize = authorize_url(&config.auth_url)?;
     let mut scopes = vec![config.transfer_scope()];
@@ -622,12 +630,31 @@ pub fn interactive_login(config: &Config) -> Result<String> {
         // Required to receive a refresh token.
         .append_pair("access_type", "offline");
 
-    eprintln!("Opening browser for Globus login. If it does not open, visit:\n{authorize}");
-    if let Err(error) = open::that(authorize.as_str()) {
-        eprintln!("Could not open a browser automatically ({error}); use the URL above.");
-    }
-
-    let code = wait_for_callback(&listener, &state)?;
+    let code = match listener {
+        Some(listener) => {
+            eprintln!("Opening browser for Globus login. If it does not open, visit:\n{authorize}");
+            if let Err(error) = open::that(authorize.as_str()) {
+                eprintln!("Could not open a browser automatically ({error}); use the URL above.");
+            }
+            wait_for_callback(&listener, &state)?
+        }
+        None => {
+            eprintln!(
+                "Open this URL in a browser on your local machine and approve the login:\n{authorize}"
+            );
+            eprint!("Paste the resulting Authorization Code here: ");
+            std::io::stdout().flush().ok();
+            let mut input = String::new();
+            std::io::stdin()
+                .read_line(&mut input)
+                .context("reading authorization code from stdin")?;
+            let code = input.trim().to_string();
+            if code.is_empty() {
+                bail!("no authorization code entered");
+            }
+            code
+        }
+    };
     exchange_code(config, &code, &redirect_uri, &verifier)
 }
 

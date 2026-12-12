@@ -49,8 +49,12 @@ enum Command {
     Stat { path: String },
     /// Validate configuration and check connectivity to the collection.
     Check,
-    /// Run an interactive browser login and store a refresh token.
-    Login,
+    /// Run an interactive login and store a refresh token.
+    Login {
+        /// Print a URL and paste the authorization code (for SSH/headless use).
+        #[arg(long)]
+        no_local_server: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -70,9 +74,12 @@ fn main() -> Result<()> {
         .with_context(|| format!("failed to load configuration from {:?}", cli.config))?;
 
     match cli.command {
-        Command::Login => {
-            let refresh_token =
-                auth::interactive_login(&cfg).context("interactive Globus login failed")?;
+        Command::Login { no_local_server } => {
+            let ssh_session = std::env::var_os("SSH_CONNECTION").is_some()
+                || std::env::var_os("SSH_TTY").is_some();
+            let headless = no_local_server || ssh_session;
+            let refresh_token = auth::interactive_login(&cfg, headless)
+                .context("interactive Globus login failed")?;
             let path = config::save_refresh_token(&refresh_token)
                 .context("failed to persist refresh token")?;
             println!("Refresh token saved to {}", path.display());
