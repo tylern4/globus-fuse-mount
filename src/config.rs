@@ -362,10 +362,24 @@ pub(crate) fn join_remote_path(root: &str, path: &str) -> String {
     if out.is_empty() { "/".to_string() } else { out }
 }
 
-/// Default config path: `<config dir>/globus-fuse-mount/config.toml`.
+/// Default config path: `~/.config/globus-fuse-mount/config.toml`.
+///
+/// `dirs::config_dir()` resolves to `~/Library/Application Support` on macOS,
+/// which doesn't match the documented location, so use `~/.config` directly.
+/// `XDG_CONFIG_HOME` is honored when set.
 pub fn default_config_path() -> Result<PathBuf> {
-    let dir = dirs::config_dir().context("cannot determine config directory")?;
-    Ok(dir.join("globus-fuse-mount").join("config.toml"))
+    if let Ok(dir) = std::env::var("XDG_CONFIG_HOME") {
+        if !dir.trim().is_empty() {
+            return Ok(PathBuf::from(dir)
+                .join("globus-fuse-mount")
+                .join("config.toml"));
+        }
+    }
+    let home = dirs::home_dir().context("cannot determine home directory")?;
+    Ok(home
+        .join(".config")
+        .join("globus-fuse-mount")
+        .join("config.toml"))
 }
 
 /// Persist a refresh token for non-interactive use. The file is created with
@@ -589,6 +603,14 @@ mod tests {
         assert!(config.validate().is_err(), "/data suffix is not a base URL");
         config.collection_url = "https://example.org".into();
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn default_config_path_is_in_home_dot_config() {
+        if std::env::var_os("XDG_CONFIG_HOME").is_none() {
+            let path = default_config_path().unwrap();
+            assert!(path.ends_with(".config/globus-fuse-mount/config.toml"));
+        }
     }
 
     #[test]
