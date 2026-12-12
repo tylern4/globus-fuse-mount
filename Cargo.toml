@@ -29,9 +29,9 @@ open = "5"
 
 # crates.io fuser 0.19.0 only supports macFUSE's kernel-extension backend.
 # The git revision below mounts through macFUSE's FSKit backend on macOS, so
-# no third-party kernel extension is needed. The libfuse3 feature is ignored
-# by fuser's macOS build script and still selects libfuse3 on Linux.
-fuser = { git = "https://github.com/cberner/fuser", rev = "a4784e2caeb43e434e786564902b722e3f9bda78", features = ["libfuse3"] }
+# no third-party kernel extension is needed. On Linux, omitting `libfuse*`
+# selects fuser's pure-Rust mount path and avoids old libfuse ABI warnings.
+fuser = { git = "https://github.com/cberner/fuser", rev = "a4784e2caeb43e434e786564902b722e3f9bda78" }
 
 [dev-dependencies]
 tempfile = "3"
